@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 // ---------- Camera ----------
 const { Camera, BASE_SCALE, MIN_SCALE, MAX_SCALE } = await import('../src/core/Camera.js')
 
-assert.equal(MAX_SCALE, BASE_SCALE * 5000, 'max zoom = 5000x')
+assert.equal(MAX_SCALE, BASE_SCALE * 20, 'max zoom = 2000%')
 
 const cam = new Camera({ offsetX: 120, offsetY: -40, scale: 20 })
 const s = cam.worldToScreen(3.5, -2)
@@ -86,13 +86,12 @@ grid.resize(1000, 600)
 
 const names = (levels) => levels.map((l) => l.name).join('+')
 const table = [
-  [0.2, '100km'],
-  [1.6, '100km+10km'],
-  [8, '100km+10km+1km'],
-  [80, '100km+10km+1km+100m'],
-  [800, '100km+10km+1km+100m+10m'],
-  [8000, '100km+10km+1km+100m+10m+1m'],
-  [100000, '100km+10km+1km+100m+10m+1m'],
+  [0.2, ''],
+  [1.6, '10km'],
+  [8, '10km+1km'],
+  [80, '10km+1km+100m'],
+  [800, '10km+1km+100m+10m'],
+  [1000, '10km+1km+100m+10m'],
 ]
 for (const [scale, expect] of table) {
   gridCam.setScale(scale, undefined)

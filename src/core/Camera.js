@@ -1,21 +1,25 @@
 /**
  * Camera：世界坐标（单位 km）与屏幕坐标（CSS 像素）的映射
  *
- * 约定：1 世界单位 = 1km；初始缩放 BASE_SCALE = 50 px/km 视为 100%。
+ * 约定：1 世界单位 = 1km；初始缩放 BASE_SCALE = 50 px/km 视为 100%，最大 2000%。
  * 变换公式：screen = (world - base) * scale + offset
  *   baseX/baseY 为渲染基准点（世界坐标）；offsetX/offsetY 为 base 在屏幕上的位置（px）
  *
- * 基准点机制：渲染中间值 = (world - base) * scale。base 跟随视口中心平移，
- * 保证中间值保持在百万像素量级，避免 canvas GPU 浮点精度（约 2^24）在大坐标
- * 高缩放下失真（线条抖动、变形）。对用户透明，不改变世界坐标语义。
+ * 无损放大设计（参考真实地图引擎）：
+ *   1. 数据为矢量（fabric.Path），每帧按当前相机变换重绘，不做位图缩放；
+ *   2. 渲染中间值 = (world - base) * scale 保持小量级，避免 GPU 浮点失真；
+ *   3. 基准点跟随视口中心平移（rebase），对象几何相对当前基准重建，
+ *      对象变换（left/top）恒为 0，不累积大位移；
+ *   4. 缩放上限 2000%，避免坐标跨度超过浮点安全范围。
+ * 对用户透明，不改变世界坐标语义。
  *
  * 纯逻辑类，不依赖 DOM。任何状态变更会通知订阅者（网格、渲染器、状态栏等）。
  */
 
 export const BASE_SCALE = 50 // px/km，初始缩放 = 100%（默认视图：1km 网格 = 50px）
 export const MIN_SCALE = 0.2 // 最小缩放（px/km，约 0.4%）
-export const MAX_ZOOM_X = 5000 // 最大放大倍数（相对 100%）
-export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 250000 px/km，即 5000x
+export const MAX_ZOOM_X = 20 // 最大放大倍数（相对 100%）：2000% 封顶
+export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 1000 px/km，即 2000%
 
 export class Camera {
   constructor({

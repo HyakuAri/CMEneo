@@ -20,6 +20,8 @@ export function initPropertyPanel() {
         extraLine = `<dt>节点</dt><dd>${extra.nodeIndex + 1} / ${nodeCountN}（双击切换角点/平滑）</dd>`
       } else if (extra && extra.segmentIndex != null) {
         extraLine = `<dt>线段</dt><dd>${extra.segmentIndex + 1}（节点 ${extra.segmentIndex + 1} ~ ${Math.min(extra.segmentIndex + 2, nodeCountN)}）</dd>`
+      } else {
+        extraLine = `<dt>提示</dt><dd>拖动平移整条；再次点击可选中线段</dd>`
       }
       section.innerHTML = `
         <h3 class="panel-title">道路属性</h3>

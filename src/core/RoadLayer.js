@@ -5,8 +5,9 @@
  * 线宽 = 屏幕像素宽度 / scale，缩放时屏幕宽度恒定。
  * 按 Z 轴值排序（低 z 在下层）；选中时以强调色高亮。
  *
- * 基准点机制：路径坐标 = world - camera.base（构建时），对象 left/top = 0；
- * 相机 rebase 时只平移 left/top（O(1)），无需重建几何。
+ * 无损放大：路径坐标 = world - camera.base（对象 left/top 恒为 0）；
+ * 相机 rebase 时按新基准重建全部对象（对象变换不累积大位移，
+ * 避免 GPU 矩阵精度问题导致的整体定位错误）。
  *
  * 说明：完整的「路面 + 轮廓」双层自动轮廓渲染在第 5 步实现，
  * 编辑期先用单线代表道路，保证绘制/编辑/保存闭环可用。
@@ -24,6 +25,7 @@ export class RoadLayer {
     this.camera = camera
     this.objs = new Map() // roadId -> { obj, stroke, width }
     this._order = [] // z 升序的道路 id 列表（渲染顺序）
+    this._roads = [] // 最近一次同步的道路数据（rebase 重建用）
     this.selectedId = null
     this._baseX = camera.baseX
     this._baseY = camera.baseY
@@ -32,16 +34,10 @@ export class RoadLayer {
 
   _onCamera() {
     const cam = this.camera
-    // rebase：平移所有对象 left/top，保持屏幕位置不变
-    const dx = this._baseX - cam.baseX
-    const dy = this._baseY - cam.baseY
-    if (dx !== 0 || dy !== 0) {
-      for (const entry of this.objs.values()) {
-        entry.obj.left += dx
-        entry.obj.top += dy
-      }
-      this._baseX = cam.baseX
-      this._baseY = cam.baseY
+    // rebase：按新基准重建全部对象（left/top 保持 0，避免累积大位移）
+    if (this._baseX !== cam.baseX || this._baseY !== cam.baseY) {
+      this.sync(this._roads)
+      return
     }
     // 缩放：更新线宽，保持屏幕宽度恒定
     for (const entry of this.objs.values()) {
@@ -50,8 +46,9 @@ export class RoadLayer {
     this.renderer.canvas.requestRenderAll()
   }
 
-  /** 全量重建（数据变更时调用） */
+  /** 全量重建（数据变更/rebase 时调用） */
   sync(roads) {
+    this._roads = roads
     for (const id of this.objs.keys()) this.renderer.removeObject(id)
     this.objs.clear()
     this._order = []

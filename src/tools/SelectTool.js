@@ -25,7 +25,7 @@ import {
 import { distToPolyline, pointToSegmentDistance } from '../utils/geometry.js'
 import { getActiveTool } from '../ui/toolbar.js'
 
-const NODE_HIT_PX = 10 // 节点命中半径
+const NODE_HIT_PX = 6 // 节点命中半径（与节点标记尺寸相当，点击线不误中节点）
 const HANDLE_HIT_PX = 10 // 手柄命中半径
 const ROAD_HIT_PX = 8 // 道路线命中半径
 const NODE_SIZE_PX = 7 // 节点标记尺寸（方块边长/圆形直径）
