@@ -76,9 +76,17 @@ export class RoadLayer {
   }
 }
 
-/** 扁平节点数组 -> SVG path 字符串（直线段） */
+/** 扁平节点数组 -> SVG path 字符串（直线 L / 二次贝塞尔 Q） */
 export function ptsToPath(pts) {
   let d = `M ${pts[0].x} ${pts[0].y}`
-  for (let i = 1; i < pts.length; i++) d += ` L ${pts[i].x} ${pts[i].y}`
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1]
+    const cur = pts[i]
+    if (prev.hx === prev.x && prev.hy === prev.y) {
+      d += ` L ${cur.x} ${cur.y}`
+    } else {
+      d += ` Q ${prev.hx} ${prev.hy} ${cur.x} ${cur.y}`
+    }
+  }
   return d
 }

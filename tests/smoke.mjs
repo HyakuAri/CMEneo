@@ -105,13 +105,21 @@ assert.equal(nodes.roundCoord(3.14159), 3.142, '坐标 1m 精度归一化')
 assert.equal(nodes.roundCoord(-0.0004), 0, '负零归一化')
 const arr = []
 nodes.pushNode(arr, { x: 1.23456, y: -2.5, z: 3 })
-nodes.pushNode(arr, { x: 10, y: 0.0004, z: 0 })
+nodes.pushNode(arr, { x: 10, y: 0.0004, z: 0, hx: 11.5, hy: 1.25 })
 assert.equal(nodes.nodeCount(arr), 2, 'node count')
-assert.deepEqual(nodes.getNode(arr, 0), { x: 1.235, y: -2.5, z: 3 }, 'getNode 归一化')
+assert.deepEqual(nodes.getNode(arr, 0), { x: 1.235, y: -2.5, z: 3, hx: 1.235, hy: -2.5 }, 'getNode 默认直线手柄')
+assert.deepEqual(nodes.getNode(arr, 1), { x: 10, y: 0, z: 0, hx: 11.5, hy: 1.25 }, 'getNode 曲线手柄')
+assert.equal(nodes.isStraight(nodes.getNode(arr, 0)), true, '手柄=自身为直线')
+assert.equal(nodes.isStraight(nodes.getNode(arr, 1)), false, '手柄!=自身为曲线')
 const b = nodes.computeBounds(arr)
 assert.deepEqual(b, { x1: 1.235, y1: -2.5, x2: 10, y2: 0 }, 'computeBounds')
 assert.equal(nodes.computeBounds([]), null, '空节点无包围盒')
 assert.equal(nodes.nodeList(arr).length, 2, 'nodeList')
+// 旧版 stride 3 数据迁移
+const migrated = nodes.normalizePoints([1, 2, 0, 3, 4, 0])
+assert.equal(nodes.nodeCount(migrated), 2, '迁移后节点数')
+assert.deepEqual(nodes.getNode(migrated, 0), { x: 1, y: 2, z: 0, hx: 1, hy: 2 }, '迁移：手柄=节点坐标')
+assert.equal(nodes.normalizePoints('bad').length, 0, '非法输入返回空')
 
 const { createEmptyMap, createRoad } = await import('../src/models/mapData.js')
 const m = createEmptyMap()
@@ -119,6 +127,21 @@ assert.deepEqual(Object.keys(m), ['version', 'crs', 'roads', 'regions', 'rails',
 const r = createRoad({ id: 'r1', preset: 'primary', points: [1, 2, 0] })
 assert.equal(r.width, 12, 'createRoad 填充预设')
 assert.equal(r.color, '#FBEDC0', 'createRoad 填充颜色')
+assert.equal(r.points.length, 5, 'createRoad 归一化到 stride 5')
+
+// ---------- 贝塞尔路径生成 ----------
+const { ptsToPath } = await import('../src/core/RoadLayer.js')
+const straight = [
+  { x: 0, y: 0, hx: 0, hy: 0 },
+  { x: 5, y: 0, hx: 5, hy: 0 },
+  { x: 5, y: 3, hx: 5, hy: 3 },
+]
+assert.equal(ptsToPath(straight), 'M 0 0 L 5 0 L 5 3', '直线段路径')
+const curved = [
+  { x: 0, y: 0, hx: 2, hy: -3 },
+  { x: 5, y: 0, hx: 5, hy: 0 },
+]
+assert.equal(ptsToPath(curved), 'M 0 0 Q 2 -3 5 0', '贝塞尔段路径')
 
 // ---------- MapStore ----------
 const { MapStore } = await import('../src/store/mapStore.js')

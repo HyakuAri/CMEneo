@@ -5,6 +5,8 @@
  *   - 导出/导入 JSON 存档文件
  */
 
+import { normalizePoints } from '../models/nodes.js'
+
 const DRAFT_KEY = 'cities-map-editor:draft'
 
 /** 校验存档结构，避免脏数据进入渲染层 */
@@ -33,10 +35,19 @@ export function loadDraft() {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (!raw) return null
     const m = JSON.parse(raw)
-    return validateMap(m) ? m : null
+    return normalizeMap(m)
   } catch {
     return null
   }
+}
+
+/** 载入后统一迁移旧版节点数据（stride 3 -> 5），并校验结构 */
+export function normalizeMap(m) {
+  if (!validateMap(m)) return null
+  for (const r of m.roads) r.points = normalizePoints(r.points)
+  for (const r of m.regions) r.points = normalizePoints(r.points)
+  for (const r of m.rails) r.points = normalizePoints(r.points)
+  return m
 }
 
 export function clearDraft() {
@@ -65,8 +76,8 @@ export function openMapFile(file, onSuccess, onError) {
   file
     .text()
     .then((text) => {
-      const m = JSON.parse(text)
-      if (!validateMap(m)) throw new Error('存档格式无效')
+      const m = normalizeMap(JSON.parse(text))
+      if (!m) throw new Error('存档格式无效')
       onSuccess(m)
     })
     .catch((err) => onError && onError(err))

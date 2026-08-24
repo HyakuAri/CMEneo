@@ -1,27 +1,37 @@
 /**
- * 钢笔工具（直线段绘制）
+ * 钢笔工具（直线段 + 二次贝塞尔曲线）
  *
  * 交互（仅当激活工具为 pen 时生效）：
- *   单击        添加一个直线节点
- *   移动        橡皮筋预览当前段
- *   Enter/双击  完成绘制（至少 2 个节点）
- *   Esc         取消当前绘制
- *   Backspace   删除上一个节点
+ *   单击          添加节点；两点之间默认直线段（拐点锐角）
+ *   点击并拖动     拖动位置作为该段贝塞尔手柄（控制点），生成曲线
+ *   移动（未按下） 灰色橡皮筋预览
+ *   Enter / 双击  完成绘制（至少 2 个节点）
+ *   Esc           取消当前绘制
+ *   Backspace     删除上一个节点
  *
+ * 节点数据为 stride 5 扁平数组（x,y,z,hx,hy），手柄 = 节点坐标时表示直线段。
  * 绘制中的道路先保存在本地草稿（不进入 store），完成时统一写入；
- * 预览对象（线条 + 节点圆点）直接挂在 fabric 画布上。
- * 贝塞尔拖拽控制点、节点编辑在第 5 步补齐。
+ * 预览对象（线条 + 节点圆点 + 手柄标记）直接挂在 fabric 画布上，均为灰色。
  */
 
 import { Path as FabricPath, Circle } from 'fabric'
-import { pushNode, nodeCount, nodeList } from '../models/nodes.js'
-import { getRoadPreset } from '../models/roadPresets.js'
+import {
+  pushNode,
+  nodeCount,
+  nodeList,
+  roundCoord,
+  STRIDE,
+} from '../models/nodes.js'
 import { getActiveTool } from '../ui/toolbar.js'
 import { updateStatus } from '../ui/statusbar.js'
 import { ptsToPath } from '../core/RoadLayer.js'
 
-const DOT_RADIUS_PX = 3.5
-const PREVIEW_STROKE_PX = 3
+const PREVIEW_STROKE_PX = 3 // 预览线宽（屏幕像素）
+const DOT_RADIUS_PX = 3.5 // 节点圆点半径
+const HANDLE_RADIUS_PX = 3 // 手柄标记半径
+const PREVIEW_COLOR = '#9aa0a6' // 预览灰色（线条/节点）
+const HANDLE_COLOR = '#6b7280' // 手柄标记灰
+const DOUBLE_CLICK_SNAP_KM = 0.02 // 双击去重判定距离（20m）
 
 export class PenTool {
   constructor({ container, camera, store, roadLayer, renderer, selectTool }) {
@@ -32,18 +42,24 @@ export class PenTool {
     this.renderer = renderer
     this.selectTool = selectTool
 
-    this.draft = null // { preset, points: [x,y,z,...] }
+    this.draft = null // { preset, points: [x,y,z,hx,hy,...] }
+    this.pending = null // 当前按下未松开的节点索引（其前一段手柄可拖动）
+    this.dragHandle = null // 拖拽中的手柄（世界坐标）
     this.cursor = null // 橡皮筋终点（世界坐标）
     this.previewLine = null
     this.dots = []
+    this.handleDot = null
 
-    // 缩放时预览线宽/圆点半径保持屏幕恒定
+    // 缩放时预览线宽/圆点/手柄半径保持屏幕恒定
     camera.subscribe(() => {
+      if (!this.draft) return
       if (this.previewLine) {
         this.previewLine.set('strokeWidth', PREVIEW_STROKE_PX / camera.scale)
       }
-      for (const d of this.dots) d.set('radius', DOT_RADIUS_PX / camera.scale)
-      if (this.draft) renderer.canvas.requestRenderAll()
+      const dotR = DOT_RADIUS_PX / camera.scale
+      for (const d of this.dots) d.set('radius', dotR)
+      if (this.handleDot) this.handleDot.set('radius', HANDLE_RADIUS_PX / camera.scale)
+      this.renderer.canvas.requestRenderAll()
     })
 
     this._bind()
@@ -57,24 +73,49 @@ export class PenTool {
     this.container.addEventListener('pointerdown', (e) => {
       if (!this.active || e.button !== 0) return
       if (!this.draft) this._startDraft()
-      const p = this._pointer(e)
-      const w = this.camera.screenToWorld(p.x, p.y)
+      const w = this.camera.screenToWorld(this._pointer(e).x, this._pointer(e).y)
       pushNode(this.draft.points, { x: w.x, y: w.y, z: 0 })
+      this.pending = nodeCount(this.draft.points) - 1
+      this.dragHandle = null
+      this.container.setPointerCapture(e.pointerId)
       this._rebuild()
     })
 
     this.container.addEventListener('pointermove', (e) => {
-      if (!this.active || !this.draft) return
       const p = this._pointer(e)
       this.cursor = this.camera.screenToWorld(p.x, p.y)
-      this._rebuildLine()
+      if (!this.active || !this.draft) return
+      // 按住拖动：拖动点充当手柄
+      if (this.pending !== null && (e.buttons & 1)) {
+        this.dragHandle = { x: this.cursor.x, y: this.cursor.y }
+      }
+      this._rebuild()
+    })
+
+    this.container.addEventListener('pointerup', (e) => {
+      if (e.button !== 0) return
+      this._commitPending()
+    })
+
+    this.container.addEventListener('pointercancel', () => {
+      this.pending = null
+      this.dragHandle = null
+      this._rebuild()
     })
 
     this.container.addEventListener('dblclick', (e) => {
       if (!this.active || !this.draft) return
       e.preventDefault()
-      // 双击的第二次单击已添加节点，先移除再闭合
-      if (nodeCount(this.draft.points) > 0) this.draft.points.length -= 3
+      this._commitPending()
+      // 双击的第二击已添加节点：与上一节点重合则移除，再闭合
+      if (nodeCount(this.draft.points) >= 2) {
+        const pts = nodeList(this.draft.points)
+        const a = pts[pts.length - 1]
+        const b = pts[pts.length - 2]
+        if (Math.hypot(a.x - b.x, a.y - b.y) < DOUBLE_CLICK_SNAP_KM) {
+          this.draft.points.length -= STRIDE
+        }
+      }
       this._finish()
     })
 
@@ -85,6 +126,7 @@ export class PenTool {
         this.cancel()
       } else if (e.key === 'Enter') {
         e.preventDefault()
+        this._commitPending()
         this._finish()
       } else if (e.key === 'Backspace') {
         e.preventDefault()
@@ -95,10 +137,13 @@ export class PenTool {
 
   _startDraft() {
     this.draft = { preset: 'secondary', points: [] }
+    this.pending = null
+    this.dragHandle = null
     this.cursor = null
     this.previewLine = null
     this.dots = []
-    updateStatus({ message: '钢笔绘制中：单击加点，Enter/双击完成，Esc 取消' })
+    this.handleDot = null
+    updateStatus({ message: '钢笔绘制中：单击加点，点击拖动出曲线，Enter/双击完成，Esc 取消' })
   }
 
   _pointer(e) {
@@ -106,26 +151,50 @@ export class PenTool {
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
 
-  /** 重建节点圆点 + 折线 */
+  /** 提交当前按下的节点：手柄写入前一节点（若有拖拽） */
+  _commitPending() {
+    if (this.pending === null) return
+    if (this.dragHandle && this.pending >= 1) {
+      const k = (this.pending - 1) * STRIDE
+      this.draft.points[k + 3] = roundCoord(this.dragHandle.x)
+      this.draft.points[k + 4] = roundCoord(this.dragHandle.y)
+    }
+    this.pending = null
+    this.dragHandle = null
+    this._rebuild()
+  }
+
+  /** 重建全部预览：节点圆点 + 手柄标记 + 折线 */
   _rebuild() {
-    this._clearDots()
+    this._clearOverlays()
     const pts = nodeList(this.draft.points)
-    const preset = getRoadPreset(this.draft.preset)
+    const dotR = DOT_RADIUS_PX / this.camera.scale
     for (const n of pts) {
       const dot = new Circle({
         left: n.x,
         top: n.y,
-        radius: DOT_RADIUS_PX / this.camera.scale,
-        fill: '#1a73e8',
+        radius: dotR,
+        fill: PREVIEW_COLOR,
         originX: 'center',
         originY: 'center',
       })
       this.dots.push(dot)
       this.renderer.canvas.add(dot)
     }
+    if (this.dragHandle) {
+      this.handleDot = new Circle({
+        left: this.dragHandle.x,
+        top: this.dragHandle.y,
+        radius: HANDLE_RADIUS_PX / this.camera.scale,
+        fill: HANDLE_COLOR,
+        originX: 'center',
+        originY: 'center',
+      })
+      this.renderer.canvas.add(this.handleDot)
+    }
     if (!this.previewLine) {
       this.previewLine = new FabricPath('', {
-        stroke: preset.outlineColor,
+        stroke: PREVIEW_COLOR,
         strokeWidth: PREVIEW_STROKE_PX / this.camera.scale,
         strokeLineCap: 'round',
         strokeLineJoin: 'round',
@@ -133,24 +202,43 @@ export class PenTool {
       })
       this.renderer.canvas.add(this.previewLine)
     }
-    this._rebuildLine()
+    this._updatePreviewPath()
     this.renderer.canvas.requestRenderAll()
   }
 
-  /** 重建预览折线（含橡皮筋段） */
-  _rebuildLine() {
+  /** 更新预览折线（含拖拽手柄段与松手后的橡皮筋） */
+  _updatePreviewPath() {
     if (!this.previewLine) return
     const pts = nodeList(this.draft.points)
     if (!pts.length) return
-    let d = ptsToPath(pts)
-    if (this.cursor) d += ` L ${this.cursor.x} ${this.cursor.y}`
+    let d = `M ${pts[0].x} ${pts[0].y}`
+    const last = pts.length - 1
+    for (let i = 1; i <= last; i++) {
+      const prev = pts[i - 1]
+      const cur = pts[i]
+      let hx = prev.hx
+      let hy = prev.hy
+      // 拖拽中的段：手柄实时跟随指针
+      if (this.pending === i && this.dragHandle) {
+        hx = this.dragHandle.x
+        hy = this.dragHandle.y
+      }
+      d += hx === prev.x && hy === prev.y
+        ? ` L ${cur.x} ${cur.y}`
+        : ` Q ${hx} ${hy} ${cur.x} ${cur.y}`
+    }
+    // 松手后的橡皮筋（直线预览到光标）
+    if (this.pending === null && this.cursor) {
+      d += ` L ${this.cursor.x} ${this.cursor.y}`
+    }
     this.previewLine.set('path', d)
-    this.renderer.canvas.requestRenderAll()
   }
 
   _popNode() {
     if (nodeCount(this.draft.points) > 0) {
-      this.draft.points.length -= 3
+      this.draft.points.length -= STRIDE
+      this.pending = null
+      this.dragHandle = null
       this._rebuild()
     }
   }
@@ -177,18 +265,24 @@ export class PenTool {
   }
 
   _cleanup() {
-    this._clearDots()
+    this._clearOverlays()
     if (this.previewLine) {
       this.renderer.canvas.remove(this.previewLine)
       this.previewLine = null
     }
     this.draft = null
+    this.pending = null
+    this.dragHandle = null
     this.cursor = null
     this.renderer.canvas.requestRenderAll()
   }
 
-  _clearDots() {
+  _clearOverlays() {
     for (const d of this.dots) this.renderer.canvas.remove(d)
     this.dots = []
+    if (this.handleDot) {
+      this.renderer.canvas.remove(this.handleDot)
+      this.handleDot = null
+    }
   }
 }

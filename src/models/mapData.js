@@ -14,6 +14,7 @@
  * 道路样式字段由预设（roadPresets）填充默认值，允许按条覆盖。
  */
 import { getRoadPreset } from './roadPresets.js'
+import { normalizePoints } from './nodes.js'
 
 export function createEmptyMap() {
   return {
@@ -26,7 +27,7 @@ export function createEmptyMap() {
   }
 }
 
-/** 创建道路数据对象（points 为扁平节点数组） */
+/** 创建道路数据对象（points 为扁平节点数组，自动归一化到 stride 5） */
 export function createRoad({ id, z = 0, preset = 'secondary', points = [], ...overrides } = {}) {
   const p = getRoadPreset(preset)
   return {
@@ -36,7 +37,7 @@ export function createRoad({ id, z = 0, preset = 'secondary', points = [], ...ov
     width: p.width,
     color: p.color,
     outlineColor: p.outlineColor,
-    points: [...points],
+    points: normalizePoints(points),
     ...overrides,
   }
 }
