@@ -1,18 +1,24 @@
 /**
- * 节点数据结构：扁平数组 [x1,y1,z1,hx1,hy1, x2,y2,z2,hx2,hy2, ...]
+ * 节点数据结构：扁平数组 [x1,y1,z1,ix1,iy1,ox1,oy1, x2,y2,z2,ix2,iy2,ox2,oy2, ...]
  *
- * 每个节点 5 个数值：坐标 (x,y,z) + 出向贝塞尔手柄 (hx,hy)。
- * 手柄 = 该节点到下一节点段的二次贝塞尔控制点（SVG 的 Q 命令）；
- * 手柄与节点自身坐标相同 表示直线段（无曲线、拐点锐角）。
- * 坐标单位 km，精度 1m（roundCoord 统一 3 位小数）。
- * 兼容旧版 stride 3 数据：normalizePoints 自动迁移。
+ * 每个节点 7 个数值：坐标 (x,y,z) + 入向手柄 (ix,iy) + 出向手柄 (ox,oy)。
+ *   入向手柄 = 上一节点到本节点段的三次贝塞尔第 2 控制点
+ *   出向手柄 = 本节点到下一节点段的三次贝塞尔第 1 控制点
+ *   手柄与节点自身坐标相同 表示该侧为直线（拐点锐角，corner 点）
+ *   拖动创建时为平滑点：出向 = 拖动点，入向 = 关于节点的镜像（PS 风格，两端出手柄）
+ * 段渲染规则（SVG C 命令）：两侧手柄都在自身坐标 -> 直线 L；否则 C ox,ix,next。
+ *
+ * 存储精度：1mm（roundCoord 6 位小数）。若量化到 1m，5000x 缩放下 1m = 100px，
+ * 线条会出现明显台阶失真；1mm = 0.1px 不可见，保证高倍缩放平滑。
+ * 显示精度：状态栏自适应（最小 1m）。
+ * 兼容迁移：normalizePoints 支持 stride 3（旧）/ stride 5（旧）数据。
  */
 
-export const STRIDE = 5
+export const STRIDE = 7
 
-/** 坐标归一化到 1m 精度（km 保留 3 位小数），并消除负零 */
+/** 坐标归一化到 1mm 精度（km 保留 6 位小数），并消除负零 */
 export function roundCoord(v) {
-  const r = Math.round((v + Number.EPSILON) * 1000) / 1000
+  const r = Math.round((v + Number.EPSILON) * 1e6) / 1e6
   return r === 0 ? 0 : r
 }
 
@@ -26,8 +32,10 @@ export function getNode(nodes, i) {
     x: nodes[k],
     y: nodes[k + 1],
     z: nodes[k + 2],
-    hx: nodes[k + 3],
-    hy: nodes[k + 4],
+    ix: nodes[k + 3],
+    iy: nodes[k + 4],
+    ox: nodes[k + 5],
+    oy: nodes[k + 6],
   }
 }
 
@@ -36,8 +44,10 @@ export function setNode(nodes, i, node) {
   nodes[k] = roundCoord(node.x)
   nodes[k + 1] = roundCoord(node.y)
   nodes[k + 2] = roundCoord(node.z ?? 0)
-  nodes[k + 3] = roundCoord(node.hx ?? node.x)
-  nodes[k + 4] = roundCoord(node.hy ?? node.y)
+  nodes[k + 3] = roundCoord(node.ix ?? node.x)
+  nodes[k + 4] = roundCoord(node.iy ?? node.y)
+  nodes[k + 5] = roundCoord(node.ox ?? node.x)
+  nodes[k + 6] = roundCoord(node.oy ?? node.y)
 }
 
 export function pushNode(nodes, node) {
@@ -45,8 +55,10 @@ export function pushNode(nodes, node) {
     roundCoord(node.x),
     roundCoord(node.y),
     roundCoord(node.z ?? 0),
-    roundCoord(node.hx ?? node.x),
-    roundCoord(node.hy ?? node.y)
+    roundCoord(node.ix ?? node.x),
+    roundCoord(node.iy ?? node.y),
+    roundCoord(node.ox ?? node.x),
+    roundCoord(node.oy ?? node.y)
   )
 }
 
@@ -77,15 +89,28 @@ export function nodeList(nodes) {
   return list
 }
 
-/** 该节点的出向段是否为直线（手柄 = 自身坐标） */
-export function isStraight(node) {
-  return node.hx === node.x && node.hy === node.y
+/** 角点（corner）：两侧手柄均等于自身坐标，两侧段均为直线 */
+export function isCorner(node) {
+  return (
+    node.ix === node.x && node.iy === node.y && node.ox === node.x && node.oy === node.y
+  )
+}
+
+/** 出向是否为曲线（有出向手柄） */
+export function hasOutgoing(node) {
+  return node.ox !== node.x || node.oy !== node.y
+}
+
+/** 入向是否为曲线（有入向手柄） */
+export function hasIncoming(node) {
+  return node.ix !== node.x || node.iy !== node.y
 }
 
 /**
  * 归一化节点数组：
- *   stride 5 数据 -> 逐值归整到 1m；
- *   stride 3 旧数据 -> 迁移为 stride 5（手柄 = 节点坐标，直线段）；
+ *   stride 7 -> 逐值归整到 1mm；
+ *   stride 5 旧数据（x,y,z,hx,hy 单出向手柄）-> 入向=自身坐标，出向=旧手柄；
+ *   stride 3 旧数据 -> 全部手柄 = 节点坐标（直线段）；
  *   其他形态 -> 返回空数组。
  */
 export function normalizePoints(points) {
@@ -98,6 +123,20 @@ export function normalizePoints(points) {
         roundCoord(points[i + 1]),
         roundCoord(points[i + 2] ?? 0),
         roundCoord(points[i + 3] ?? points[i]),
+        roundCoord(points[i + 4] ?? points[i + 1]),
+        roundCoord(points[i + 5] ?? points[i]),
+        roundCoord(points[i + 6] ?? points[i + 1])
+      )
+    }
+  } else if (points.length % 5 === 0) {
+    for (let i = 0; i < points.length; i += 5) {
+      out.push(
+        roundCoord(points[i]),
+        roundCoord(points[i + 1]),
+        roundCoord(points[i + 2] ?? 0),
+        roundCoord(points[i]), // 入向 = 自身坐标
+        roundCoord(points[i + 1]),
+        roundCoord(points[i + 3] ?? points[i]), // 出向 = 旧手柄
         roundCoord(points[i + 4] ?? points[i + 1])
       )
     }
@@ -107,6 +146,8 @@ export function normalizePoints(points) {
         roundCoord(points[i]),
         roundCoord(points[i + 1]),
         roundCoord(points[i + 2] ?? 0),
+        roundCoord(points[i]),
+        roundCoord(points[i + 1]),
         roundCoord(points[i]),
         roundCoord(points[i + 1])
       )

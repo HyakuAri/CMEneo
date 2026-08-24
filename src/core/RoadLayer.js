@@ -76,16 +76,21 @@ export class RoadLayer {
   }
 }
 
-/** 扁平节点数组 -> SVG path 字符串（直线 L / 二次贝塞尔 Q） */
+/**
+ * 扁平节点数组 -> SVG path 字符串（直线 L / 三次贝塞尔 C）
+ * 段两侧手柄都在自身坐标 -> 直线；否则 C 出向, 入向, 终点
+ */
 export function ptsToPath(pts) {
   let d = `M ${pts[0].x} ${pts[0].y}`
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1]
     const cur = pts[i]
-    if (prev.hx === prev.x && prev.hy === prev.y) {
+    const straight =
+      prev.ox === prev.x && prev.oy === prev.y && cur.ix === cur.x && cur.iy === cur.y
+    if (straight) {
       d += ` L ${cur.x} ${cur.y}`
     } else {
-      d += ` Q ${prev.hx} ${prev.hy} ${cur.x} ${cur.y}`
+      d += ` C ${prev.ox} ${prev.oy}, ${cur.ix} ${cur.iy}, ${cur.x} ${cur.y}`
     }
   }
   return d
