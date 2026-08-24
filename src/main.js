@@ -13,6 +13,7 @@ import { initMenuBar } from './ui/menubar.js'
 import {
   initToolbar,
   onToolChange,
+  onToggleChange,
   getActiveTool,
 } from './ui/toolbar.js'
 import { initStatusBar, updateStatus } from './ui/statusbar.js'
@@ -28,8 +29,16 @@ const camera = new Camera()
 const grid = new GridRenderer(container, camera)
 const renderer = new Renderer(container, camera)
 new CameraControls(container, camera, {
-  onCursor: (w) => updateStatus({ cursor: { x: w.x, y: w.y } }),
+  onCursor: (w) =>
+    updateStatus({
+      cursor: { x: w.x, y: w.y, decimals: coordDecimals(camera.scale) },
+    }),
 })
+
+/** 坐标显示小数位：1m 精度起步，随缩放细化到屏幕像素级 */
+function coordDecimals(scale) {
+  return Math.min(6, Math.max(3, Math.ceil(Math.log10(scale))))
+}
 
 // ---- 尺寸自适应 ----
 function resize() {
@@ -74,3 +83,8 @@ function applyToolCursor() {
 }
 onToolChange(applyToolCursor)
 applyToolCursor()
+
+// ---- 开关联动：网格显隐 ----
+onToggleChange((id, on) => {
+  if (id === 'grid') grid.setVisible(on)
+})

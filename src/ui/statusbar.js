@@ -38,8 +38,15 @@ export function updateStatus({ tool, zoom, cursor, message } = {}) {
   if (tool !== undefined) els.tool.textContent = TOOL_LABELS[tool] ?? tool
   if (zoom !== undefined) els.zoom.textContent = `${Math.round(zoom * 100)}%`
   if (cursor !== undefined) {
+    // 坐标单位 km，小数位随缩放自适应（1m 精度起步）
     els.cursor.textContent =
-      cursor == null ? '—' : `${Math.round(cursor.x)}, ${Math.round(cursor.y)}`
+      cursor == null ? '—' : `${fmt(cursor.x, cursor.decimals)}, ${fmt(cursor.y, cursor.decimals)}`
   }
   if (message !== undefined) els.message.textContent = message
+}
+
+/** 格式化坐标，消除负零显示 */
+function fmt(v, decimals = 3) {
+  const s = Number(v).toFixed(decimals)
+  return s.startsWith('-0.') ? s.slice(1) : s
 }

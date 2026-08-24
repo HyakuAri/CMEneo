@@ -2,16 +2,24 @@
  * GridRenderer：网格辅助层（独立原生 2D 画布，位于 fabric 画布之下）
  *
  * 网格约定：1 世界单位 = 1km，1 小格 = 1km
- *   10km 大网格  间距 10   世界单位，屏幕间距 ≥ 16px 时显示（scale ≥ 1.6 px/km）
- *   1km  小网格  间距 1    世界单位，屏幕间距 ≥  8px 时显示（scale ≥ 8 px/km）
- *   100m 极小网格 间距 0.1  世界单位，屏幕间距 ≥  8px 时显示（scale ≥ 80 px/km）
- * 缩放时按上述阈值自动切换显示层级：放大出现更细网格，缩小只保留粗网格。
+ * 十进阶梯层级，随缩放按屏幕间距阈值自动切换（放大出现更细网格）：
+ *   100km  间距 100    世界单位，屏幕间距 ≥ 16px（scale ≥ 0.16）
+ *   10km   间距 10     世界单位，屏幕间距 ≥ 16px（scale ≥ 1.6）
+ *   1km    间距 1      世界单位，屏幕间距 ≥  8px（scale ≥ 8）
+ *   100m   间距 0.1    世界单位，屏幕间距 ≥  8px（scale ≥ 80）
+ *   10m    间距 0.01   世界单位，屏幕间距 ≥  8px（scale ≥ 800）
+ *   1m     间距 0.001  世界单位，屏幕间距 ≥  8px（scale ≥ 8000）
+ * 最大缩放 5000x（scale 100000）时 1m 网格间距为 100px，始终有可用层级。
+ * 可通过 setVisible(false) 关闭网格。
  */
 
 const LEVELS = [
+  { spacing: 100, minPx: 16, color: 'rgba(90, 100, 122, 0.28)', name: '100km' },
   { spacing: 10, minPx: 16, color: 'rgba(90, 100, 122, 0.35)', name: '10km' },
   { spacing: 1, minPx: 8, color: 'rgba(90, 100, 122, 0.16)', name: '1km' },
   { spacing: 0.1, minPx: 8, color: 'rgba(90, 100, 122, 0.07)', name: '100m' },
+  { spacing: 0.01, minPx: 8, color: 'rgba(90, 100, 122, 0.05)', name: '10m' },
+  { spacing: 0.001, minPx: 8, color: 'rgba(90, 100, 122, 0.04)', name: '1m' },
 ]
 
 const AXIS_COLOR = 'rgba(26, 115, 232, 0.30)' // 世界原点轴线（x=0、y=0）
@@ -25,7 +33,14 @@ export class GridRenderer {
     this.camera = camera
     this.width = 0
     this.height = 0
+    this.visible = true
     camera.subscribe(() => this.render())
+  }
+
+  /** 显示/隐藏网格 */
+  setVisible(v) {
+    this.visible = v
+    this.render()
   }
 
   resize(width, height) {
@@ -50,6 +65,7 @@ export class GridRenderer {
     const { ctx, width, height } = this
     if (!width || !height) return
     ctx.clearRect(0, 0, width, height)
+    if (!this.visible) return // 网格关闭：只清空
     const vb = this.camera.viewportWorldBounds(width, height)
     // 先画粗网格，再画细网格（细线叠加在粗线上）
     for (const level of this.activeLevels()) this._drawLevel(level, vb)

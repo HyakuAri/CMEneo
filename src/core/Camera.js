@@ -9,8 +9,9 @@
  */
 
 export const BASE_SCALE = 20 // px/km，初始缩放 = 100%
-export const MIN_SCALE = 0.2 // 最小缩放（px/km）
-export const MAX_SCALE = 400 // 最大缩放（px/km）
+export const MIN_SCALE = 0.2 // 最小缩放（px/km，约 1%）
+export const MAX_ZOOM_X = 5000 // 最大放大倍数（相对 100%）
+export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 100000 px/km，即 5000x
 
 export class Camera {
   constructor({ offsetX = 0, offsetY = 0, scale = BASE_SCALE } = {}) {
