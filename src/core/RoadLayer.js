@@ -16,6 +16,7 @@
 import { Path as FabricPath } from 'fabric'
 import { nodeList, computeBounds } from '../models/nodes.js'
 import { getRoadPreset } from '../models/roadPresets.js'
+import * as fabric from 'fabric'
 
 const ACCENT = '#1a73e8'
 
@@ -107,12 +108,13 @@ export class RoadLayer {
       ox: n.ox - bx,
       oy: n.oy - by,
     }))
-    const obj = new FabricPath(ptsToPath(local, road.closed), {
+    const obj = new fabric.Path(ptsToPath(local, road.closed), {
       stroke,
       strokeWidth: road.width / this.camera.scale,
       strokeLineCap: 'round',
       strokeLineJoin: 'round',
       fill: '',
+      objectCaching: false,   // ★ 这一行是关键
     })
     return { obj, stroke, width: road.width }
   }

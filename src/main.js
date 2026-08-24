@@ -31,7 +31,6 @@ import {
 import { initStatusBar, updateStatus } from './ui/statusbar.js'
 import { initZoomControl } from './ui/zoom-control.js'
 import { initPropertyPanel } from './ui/propertyPanel.js'
-import { applyIntersections } from './core/roadIntersections.js'
 
 initMenuBar()
 initToolbar()
@@ -100,15 +99,10 @@ const penTool = new PenTool({
   selectTool,
 })
 
-// store 变更 -> 渲染重建 + 自动路口 + 草稿自动保存（防抖）
+// store 变更 -> 渲染重建 + 草稿自动保存（防抖）
 let saveTimer = null
 store.subscribe((map) => {
   roadLayer.sync(map.roads)
-  // z 一致的道路交叉自动设为路口（共享节点，贝塞尔插值保形）
-  if (applyIntersections(map.roads)) {
-    roadLayer.sync(map.roads)
-    selectTool.refresh()
-  }
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => saveDraft(map), 500)
 })
@@ -132,14 +126,6 @@ if (draft) {
 
 onToolChange((id) => {
   if (id !== 'pen') penTool.cancel()
-  if (id === 'pen' && camera.scale < BASE_SCALE) {
-    // 钢笔模式回到 100%：始终按最高精度绘制（缩放仅用于浏览）
-    camera.setScale(BASE_SCALE, {
-      x: container.clientWidth / 2,
-      y: container.clientHeight / 2,
-    })
-    updateStatus({ message: '钢笔模式：已回到 100%，绘制始终为最高精度' })
-  }
   applyToolCursor()
 })
 onToggleChange((id, on) => {
@@ -166,10 +152,6 @@ const zoomControl = initZoomControl(container, {
 })
 
 function zoomAtCenter(factor) {
-  if (getActiveTool() === 'pen') {
-    updateStatus({ message: '钢笔模式锁定 100%，缩放仅用于浏览（切换工具可缩放）' })
-    return
-  }
   camera.zoomBy(factor, {
     x: container.clientWidth / 2,
     y: container.clientHeight / 2,

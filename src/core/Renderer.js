@@ -10,15 +10,16 @@
  * 每个对象需在注册时提供世界包围盒 {x1, y1, x2, y2}（由数据模型计算）。
  */
 
-import { Canvas as FabricCanvas } from 'fabric'
-fabric.Object.prototype.objectCaching = false
+import * as fabric from 'fabric'
+const FabricCanvas = fabric.Canvas
+
+
 /** 渲染中间值上限（px）：GPU 浮点精度约 2^24，留 128 倍余量避免任何可见失真 */
 const MAX_INTERMEDIATE = 131072 // 2^17
 
 export class Renderer {
   constructor(container, camera) {
     this.camera = camera
-
     this.canvasEl = document.createElement('canvas')
     this.canvasEl.className = 'fabric-canvas'
     container.appendChild(this.canvasEl)

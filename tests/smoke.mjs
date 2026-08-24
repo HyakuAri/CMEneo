@@ -306,55 +306,12 @@ assert.ok(!cNearOpen || cNearOpen.segIndex !== 3, '非闭合不含闭合段')
 const splitC = rg.splitRoadAt(closedRoadObj.points, 3, 0.5, 0, 5, true)
 assert.equal(nodes.nodeCount(splitC), 5, '闭合段直线插值追加节点')
 
-// ---------- 相交检测 ----------
+// ---------- 共享路口判定（自动加点已取消） ----------
 const ri = await import('../src/core/roadIntersections.js')
-const rA = createRoad({ id: 'a', z: 0, points: [-5, 0, 0, 5, 0, 0] })
-const rB = createRoad({ id: 'b', z: 0, points: [0, -5, 0, 0, 5, 0] })
-const roads2 = [rA, rB]
-assert.equal(ri.applyIntersections(roads2), true, '同 z 相交检测')
-assert.equal(nodes.nodeCount(rA.points), 3, '路 A 插入共享节点')
-assert.equal(nodes.nodeCount(rB.points), 3, '路 B 插入共享节点')
-const ia = nodes.getNode(rA.points, 1)
-const ib = nodes.getNode(rB.points, 1)
-assert.ok(Math.abs(ia.x - ib.x) < 1e-9 && Math.abs(ia.y - ib.y) < 1e-9, '共享交点重合')
-assert.equal(ri.applyIntersections(roads2), false, '再次检测无变化')
-const rC = createRoad({ id: 'c', z: 1, points: [0, -5, 0, 0, 5, 0] })
-assert.equal(ri.applyIntersections([rA, rC]), false, 'z 不一致不设路口')
-assert.equal(ri.isSharedIntersection(roads2, 'a', 1), true, '共享路口判定')
-
-// ---------- 同段多交点（错误连线回归） ----------
-const mA = createRoad({ id: 'mA', z: 0, points: [-1, 0.3, 0, 1, 0.3, 0] })
-const mB = createRoad({
-  id: 'mB',
-  z: 0,
-  points: [0, -0.5, 0, 0, -0.5, 0.2, 1, 1, -0.5, 0, 0.8, 1, 1, -0.5],
-})
-const roads3 = [mA, mB]
-assert.equal(ri.applyIntersections(roads3), true, '同段多交点检测')
-assert.equal(nodes.nodeCount(mA.points), 4, 'A 插入两个交点')
-const aMids = nodes
-  .nodeList(mA.points)
-  .filter((n) => Math.abs(n.y - 0.3) < 0.001 && Math.abs(n.x) < 0.99) // 排除端点
-assert.equal(aMids.length, 2, '两个交点在 A 线上')
-// 采样 B 求 y=0.3 的真实交点 x
-const b0 = { x: 0, y: -0.5 }
-const b1 = { x: 0.2, y: 1 }
-const b2 = { x: 0.8, y: 1 }
-const b3 = { x: 1, y: -0.5 }
-const crossings = []
-let prevP = geo.cubicPoint(b0, b1, b2, b3, 0)
-for (let i = 1; i <= 2000; i++) {
-  const p = geo.cubicPoint(b0, b1, b2, b3, i / 2000)
-  if ((prevP.y - 0.3) * (p.y - 0.3) < 0) {
-    const t = (0.3 - prevP.y) / (p.y - prevP.y)
-    crossings.push(prevP.x + t * (p.x - prevP.x))
-  }
-  prevP = p
-}
-assert.equal(crossings.length, 2, 'B 与 y=0.3 有两次交叉')
-for (const cx of crossings) {
-  assert.ok(aMids.some((n) => Math.abs(n.x - cx) < 0.01), `交点 x≈${cx.toFixed(4)} 落在 A 插入节点上`)
-}
+const sharedA = createRoad({ id: 'sa', z: 0, points: [0, 0, 0, 5, 0, 0] })
+const sharedB = createRoad({ id: 'sb', z: 0, points: [0, 0, 0, 0, 5, 0] }) // 与 A 共享端点 (0,0)
+assert.equal(ri.isSharedIntersection([sharedA, sharedB], 'sa', 0), true, '共享路口判定')
+assert.equal(ri.isSharedIntersection([sharedA, sharedB], 'sa', 1), false, '非共享节点')
 
 // ---------- 节点工具 ----------
 assert.equal(nodes.nodeCount(nodes.removeVertex(roadPts, 1).points), 2, 'removeVertex 中间节点')
