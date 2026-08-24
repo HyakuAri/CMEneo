@@ -1,13 +1,15 @@
 /**
- * 选择工具：道路/节点选择与编辑
+ * 选择工具：道路/节点/线段选择与编辑
  *
  * 交互（仅当激活工具为 select 时生效）：
- *   点击道路          选中道路（高亮），显示全部节点标记
- *   点击节点          选中节点：角点显示方块，平滑点显示圆形，平滑点带双手柄标记
- *   拖动节点          移动节点（双手柄随之平移）
- *   拖动手柄          调整曲线；默认镜像另一侧（保持对称），按住 Alt 分离（不对称）
- *   双击节点          角点 <-> 平滑点切换（转平滑时给默认长度手柄）
- *   Delete/Backspace  道路级删除整条；节点级：端点缩短，中间节点删整条
+ *   点击道路（第一次）    选中道路（高亮），显示全部节点标记；此时拖动 = 整体平移
+ *   再次点击同一条线      选中该线段（两个端点高亮）；拖动 = 平移该段及其前后两个端点
+ *   点击节点              选中节点（角点方块/平滑点圆形，平滑点带双手柄）
+ *   拖动节点/手柄         移动节点 / 调曲线（默认镜像对称，Alt 分离）
+ *   双击节点              角点 <-> 平滑点切换（转平滑给默认长度手柄）
+ *   Delete/Backspace      道路级/线段级删整条；节点级：端点缩短，中间节点删整条
+ *
+ * 命中优先级：选中节点手柄 > 道路线（选最上层）> 该路节点 > 孤立节点兜底。
  */
 
 import { Path as FabricPath, Circle, Rect } from 'fabric'
@@ -20,7 +22,7 @@ import {
   isCorner,
   STRIDE,
 } from '../models/nodes.js'
-import { distToPolyline } from '../utils/geometry.js'
+import { distToPolyline, pointToSegmentDistance } from '../utils/geometry.js'
 import { getActiveTool } from '../ui/toolbar.js'
 
 const NODE_HIT_PX = 10 // 节点命中半径
@@ -43,8 +45,9 @@ export class SelectTool {
     this.onSelect = onSelect
 
     this.selectedId = null
-    this.nodeIndex = null // null = 道路级选中
-    this.drag = null // { type: 'node'|'in'|'out', road, index, lastX, lastY }
+    this.nodeIndex = null // null = 非节点级选中
+    this.segmentIndex = null // null = 非线段级选中
+    this.drag = null // { type: 'road'|'segment'|'node'|'in'|'out', road, index, lastX, lastY, changed }
     this.markers = [] // 节点标记（方块/圆形）
     this.handleMarkers = [] // 手柄标记
     this.connectors = null // 手柄连接线
@@ -60,19 +63,59 @@ export class SelectTool {
     this.container.addEventListener('pointerdown', (e) => {
       if (getActiveTool() !== 'select' || e.button !== 0) return
       const p = this._pointer(e)
+      const w = this.camera.screenToWorld(p.x, p.y)
       const hit = this._hitTest(p)
       if (!hit) {
-        this.select(null, null)
+        this.select(null, null, null)
         return
       }
-      this.select(hit.roadId, hit.nodeIndex ?? null)
+
+      // 再次点击同一条线（非节点选中态）-> 选中线段并允许拖动该段
+      if (
+        hit.type === 'road' &&
+        this.selectedId === hit.roadId &&
+        this.nodeIndex === null &&
+        this.segmentIndex === null
+      ) {
+        const seg = this._nearestSegment(p, hit.roadId)
+        this.select(hit.roadId, null, seg)
+        this.drag = {
+          type: 'segment',
+          road: this.store.getRoad(hit.roadId),
+          index: seg,
+          lastX: w.x,
+          lastY: w.y,
+          changed: false,
+        }
+        this.container.setPointerCapture(e.pointerId)
+        return
+      }
+
+      // 第一次点击道路线 -> 选中道路，可整体平移
+      if (hit.type === 'road') {
+        this.select(hit.roadId, null, null)
+        this.drag = {
+          type: 'road',
+          road: this.store.getRoad(hit.roadId),
+          index: null,
+          lastX: w.x,
+          lastY: w.y,
+          changed: false,
+        }
+        this.container.setPointerCapture(e.pointerId)
+        return
+      }
+
+      // 节点/手柄
+      this.select(hit.roadId, hit.nodeIndex, null)
       if (hit.type === 'node' || hit.type === 'in' || hit.type === 'out') {
         this.drag = {
           type: hit.type,
           road: this.store.getRoad(hit.roadId),
           index: hit.nodeIndex,
-          lastX: hit.wx,
-          lastY: hit.wy,
+          lastX: hit.wx ?? w.x,
+          lastY: hit.wy ?? w.y,
+          changed: false,
         }
         this.container.setPointerCapture(e.pointerId)
       }
@@ -82,17 +125,16 @@ export class SelectTool {
       if (!this.drag) return
       const p = this._pointer(e)
       const w = this.camera.screenToWorld(p.x, p.y)
-      const alt = e.altKey
-      this._applyDrag(w.x, w.y, alt)
+      this._applyDrag(w.x, w.y, e.altKey)
       this.drag.lastX = w.x
       this.drag.lastY = w.y
     })
 
     const endDrag = () => {
       if (!this.drag) return
-      const road = this.drag.road
+      const { road, changed } = this.drag
       this.drag = null
-      if (road) {
+      if (road && changed) {
         this.store.updateRoad(road.id, { points: [...road.points] })
       }
     }
@@ -130,10 +172,38 @@ export class SelectTool {
         }
       }
     }
-    // 2) 节点
+    // 2) 道路线：取最上层（z 最大，其次后插入）的命中道路
+    const roads = this.store.getMap().roads
+    let topRoad = null
+    let topRank = -1
+    for (let ri = 0; ri < roads.length; ri++) {
+      const road = roads[ri]
+      const pts = nodeList(road.points)
+      if (pts.length < 2) continue
+      const sp = pts.map((n) => this.camera.worldToScreen(n.x, n.y))
+      if (distToPolyline(p.x, p.y, sp) <= ROAD_HIT_PX) {
+        const rank = road.z * 1e6 + ri // z 优先，后插入者更上层
+        if (rank > topRank) {
+          topRank = rank
+          topRoad = road
+        }
+      }
+    }
+    if (topRoad) {
+      // 3) 该路上的节点命中（点击点靠近其节点则选中节点）
+      const pts = nodeList(topRoad.points)
+      for (let i = 0; i < pts.length; i++) {
+        const s = this.camera.worldToScreen(pts[i].x, pts[i].y)
+        if (Math.hypot(p.x - s.x, p.y - s.y) <= NODE_HIT_PX) {
+          return { type: 'node', roadId: topRoad.id, nodeIndex: i, wx: pts[i].x, wy: pts[i].y }
+        }
+      }
+      return { type: 'road', roadId: topRoad.id }
+    }
+    // 4) 无道路线命中：孤立节点兜底（最近者）
     let bestNode = null
     let bestNodeD = Infinity
-    for (const road of this.store.getMap().roads) {
+    for (const road of roads) {
       const pts = nodeList(road.points)
       for (let i = 0; i < pts.length; i++) {
         const s = this.camera.worldToScreen(pts[i].x, pts[i].y)
@@ -145,37 +215,46 @@ export class SelectTool {
       }
     }
     if (bestNode) return { type: 'node', ...bestNode }
-    // 3) 道路线
-    let bestRoad = null
-    let bestRoadD = Infinity
-    for (const road of this.store.getMap().roads) {
-      const pts = nodeList(road.points)
-      if (pts.length < 2) continue
-      const sp = pts.map((n) => this.camera.worldToScreen(n.x, n.y))
-      const d = distToPolyline(p.x, p.y, sp)
-      if (d < ROAD_HIT_PX && d < bestRoadD) {
-        bestRoadD = d
-        bestRoad = road
+    return null
+  }
+
+  /** 命中道路的最近线段索引（节点 i 到 i+1） */
+  _nearestSegment(p, roadId) {
+    const road = this.store.getRoad(roadId)
+    if (!road) return 0
+    const pts = nodeList(road.points)
+    let best = 0
+    let bestD = Infinity
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = this.camera.worldToScreen(pts[i].x, pts[i].y)
+      const b = this.camera.worldToScreen(pts[i + 1].x, pts[i + 1].y)
+      const d = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
+      if (d < bestD) {
+        bestD = d
+        best = i
       }
     }
-    if (bestRoad) return { type: 'road', roadId: bestRoad.id }
-    return null
+    return best
   }
 
   // ---------- 选择 ----------
 
-  select(id, nodeIndex) {
-    if (this.selectedId === id && this.nodeIndex === nodeIndex) {
+  select(id, nodeIndex = null, segmentIndex = null) {
+    if (this.selectedId === id && this.nodeIndex === nodeIndex && this.segmentIndex === segmentIndex) {
       this._rebuildMarkers()
       return
     }
     this.selectedId = id
     this.nodeIndex = nodeIndex
+    this.segmentIndex = segmentIndex
     this.roadLayer.setSelected(id)
     this._rebuildMarkers()
     const road = id ? this.store.getRoad(id) : null
     if (this.onSelect) {
-      this.onSelect(road, nodeIndex == null ? null : { nodeIndex })
+      let extra = null
+      if (nodeIndex != null) extra = { nodeIndex }
+      else if (segmentIndex != null) extra = { segmentIndex }
+      this.onSelect(road, extra)
     }
   }
 
@@ -183,26 +262,33 @@ export class SelectTool {
 
   _applyDrag(wx, wy, alt) {
     if (!this.drag) return
-    const { road, index } = this.drag
+    const { road } = this.drag
     const pts = road.points
-    const k = index * STRIDE
-    if (this.drag.type === 'node') {
-      const dx = wx - this.drag.lastX
-      const dy = wy - this.drag.lastY
-      pts[k] = roundCoord(pts[k] + dx)
-      pts[k + 1] = roundCoord(pts[k + 1] + dy)
-      pts[k + 3] = roundCoord(pts[k + 3] + dx) // 入向随节点平移
-      pts[k + 4] = roundCoord(pts[k + 4] + dy)
-      pts[k + 5] = roundCoord(pts[k + 5] + dx) // 出向随节点平移
-      pts[k + 6] = roundCoord(pts[k + 6] + dy)
+    const dx = wx - this.drag.lastX
+    const dy = wy - this.drag.lastY
+    if (dx === 0 && dy === 0) return
+    this.drag.changed = true
+
+    if (this.drag.type === 'road') {
+      // 整体平移：所有节点与手柄
+      for (let i = 0; i < nodeCount(pts); i++) this._translateNode(pts, i, dx, dy)
+    } else if (this.drag.type === 'segment') {
+      // 平移该段及其前后两个端点（连同各自手柄）
+      const i = this.drag.index
+      this._translateNode(pts, i, dx, dy)
+      this._translateNode(pts, i + 1, dx, dy)
+    } else if (this.drag.type === 'node') {
+      this._translateNode(pts, this.drag.index, dx, dy)
     } else {
+      // 手柄：默认镜像对称，Alt 分离
+      const k = this.drag.index * STRIDE
       const x = pts[k]
       const y = pts[k + 1]
       if (this.drag.type === 'out') {
         pts[k + 5] = roundCoord(wx)
         pts[k + 6] = roundCoord(wy)
         if (!alt) {
-          pts[k + 3] = roundCoord(2 * x - wx) // 默认镜像保持对称
+          pts[k + 3] = roundCoord(2 * x - wx)
           pts[k + 4] = roundCoord(2 * y - wy)
         }
       } else {
@@ -216,6 +302,17 @@ export class SelectTool {
     }
     this.roadLayer.updateRoad(road)
     this._rebuildMarkers()
+  }
+
+  /** 平移单个节点及其双手柄 */
+  _translateNode(pts, i, dx, dy) {
+    const k = i * STRIDE
+    pts[k] = roundCoord(pts[k] + dx)
+    pts[k + 1] = roundCoord(pts[k + 1] + dy)
+    pts[k + 3] = roundCoord(pts[k + 3] + dx)
+    pts[k + 4] = roundCoord(pts[k + 4] + dy)
+    pts[k + 5] = roundCoord(pts[k + 5] + dx)
+    pts[k + 6] = roundCoord(pts[k + 6] + dy)
   }
 
   /** 双击节点：角点 <-> 平滑点（转平滑给默认长度手柄，方向朝下一节点） */
@@ -261,12 +358,12 @@ export class SelectTool {
     this._rebuildMarkers()
   }
 
-  /** 删除：道路级删整条；节点级端点缩短、中间节点删整条 */
+  /** 删除：道路级/线段级删整条；节点级端点缩短、中间节点删整条 */
   deleteSelected() {
     if (!this.selectedId) return
     if (this.nodeIndex === null) {
       this.store.removeRoad(this.selectedId)
-      this.select(null, null)
+      this.select(null, null, null)
       return
     }
     const road = this.store.getRoad(this.selectedId)
@@ -274,16 +371,16 @@ export class SelectTool {
     const res = deleteNode(road.points, this.nodeIndex)
     if (res.action === 'remove') {
       this.store.removeRoad(this.selectedId)
-      this.select(null, null)
+      this.select(null, null, null)
     } else if (res.action === 'shorten') {
       this.store.updateRoad(this.selectedId, { points: res.points })
-      this.select(this.selectedId, null)
+      this.select(this.selectedId, null, null)
     }
   }
 
   // ---------- 标记渲染 ----------
 
-  /** 选中道路的节点标记：角点方块 / 平滑点圆形；选中节点加手柄标记 */
+  /** 节点标记：角点方块 / 平滑点圆形；节点/线段选中态强调色；选中节点加手柄标记 */
   _rebuildMarkers() {
     this._clearMarkers()
     if (!this.selectedId) return
@@ -297,7 +394,9 @@ export class SelectTool {
     pts.forEach((n, i) => {
       const cx = n.x - bx
       const cy = n.y - by
-      const selected = i === this.nodeIndex
+      const selected =
+        i === this.nodeIndex ||
+        (this.segmentIndex !== null && (i === this.segmentIndex || i === this.segmentIndex + 1))
       if (isCorner(n)) {
         this.markers.push(
           new Rect({
@@ -363,21 +462,18 @@ export class SelectTool {
   // ---------- 相机 / store 联动 ----------
 
   _onCamera() {
-    // rebase 后标记坐标 = world - base 变化，重建
     if (this._baseX !== this.camera.baseX || this._baseY !== this.camera.baseY) {
       this._baseX = this.camera.baseX
       this._baseY = this.camera.baseY
-      this._rebuildMarkers()
-    } else {
-      // 仅缩放：标记尺寸保持屏幕恒定
-      this._rebuildMarkers()
     }
+    this._rebuildMarkers() // 尺寸/位置随缩放与基准点重建
   }
 
   _onStoreChange() {
     if (this.selectedId && !this.store.getRoad(this.selectedId)) {
       this.selectedId = null
       this.nodeIndex = null
+      this.segmentIndex = null
       this.roadLayer.setSelected(null)
       if (this.onSelect) this.onSelect(null)
     }

@@ -23,6 +23,7 @@ export class RoadLayer {
     this.renderer = renderer
     this.camera = camera
     this.objs = new Map() // roadId -> { obj, stroke, width }
+    this._order = [] // z 升序的道路 id 列表（渲染顺序）
     this.selectedId = null
     this._baseX = camera.baseX
     this._baseY = camera.baseY
@@ -53,6 +54,7 @@ export class RoadLayer {
   sync(roads) {
     for (const id of this.objs.keys()) this.renderer.removeObject(id)
     this.objs.clear()
+    this._order = []
     this._baseX = this.camera.baseX
     this._baseY = this.camera.baseY
 
@@ -66,23 +68,28 @@ export class RoadLayer {
       if (!entry) continue
       this.renderer.addObject(r.id, entry.obj, computeBounds(r.points))
       this.objs.set(r.id, entry)
+      this._order.push(r.id)
     }
     this._applySelected()
+    this.renderer.sortObjects(this._order)
     this.renderer.canvas.requestRenderAll()
   }
 
-  /** 单路更新（节点拖动等高频编辑时避免全量重建） */
+  /** 单路更新（节点拖动等高频编辑时避免全量重建），保持 z 序不变 */
   updateRoad(road) {
-    const old = this.objs.get(road.id)
-    if (old) this.renderer.removeObject(road.id)
+    this.renderer.removeObject(road.id) // 幂等：无论是否存在都移除旧对象
     const entry = this._buildEntry(road)
     if (entry) {
       this.renderer.addObject(road.id, entry.obj, computeBounds(road.points))
       this.objs.set(road.id, entry)
+      if (!this._order.includes(road.id)) this._order.push(road.id)
     } else {
       this.objs.delete(road.id)
+      const i = this._order.indexOf(road.id)
+      if (i >= 0) this._order.splice(i, 1)
     }
     this._applySelected()
+    this.renderer.sortObjects(this._order)
     this.renderer.canvas.requestRenderAll()
   }
 

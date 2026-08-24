@@ -12,6 +12,9 @@
 
 import { Canvas as FabricCanvas } from 'fabric'
 
+/** 渲染中间值上限（px）：GPU 浮点精度约 2^24，留 128 倍余量避免任何可见失真 */
+const MAX_INTERMEDIATE = 131072 // 2^17
+
 export class Renderer {
   constructor(container, camera) {
     this.camera = camera
@@ -58,22 +61,35 @@ export class Renderer {
   }
 
   /**
-   * 视口中心距基准点超过 2 个视口宽度时平移基准点，
-   * 把渲染中间值 (world - base) * scale 限制在小量级，避免 GPU 浮点失真。
+   * 视口中心距基准点的渲染中间值 (viewCenter - base) * scale 超过上限时
+   * 平移基准点，避免 GPU 浮点失真（大坐标高缩放下线条抖动）。
    */
   _maybeRebase() {
     const cam = this.camera
     const vb = cam.viewportWorldBounds(this.width, this.height)
     const cx = (vb.minX + vb.maxX) / 2
     const cy = (vb.minY + vb.maxY) / 2
-    const rangeX = vb.maxX - vb.minX
-    const rangeY = vb.maxY - vb.minY
-    if (
-      Math.abs(cx - cam.baseX) > rangeX * 2 ||
-      Math.abs(cy - cam.baseY) > rangeY * 2
-    ) {
+    const limit = MAX_INTERMEDIATE / cam.scale
+    if (Math.abs(cx - cam.baseX) > limit || Math.abs(cy - cam.baseY) > limit) {
       cam.rebaseTo(cx, cy)
     }
+  }
+
+  /**
+   * 按给定顺序（z 升序道路 id 列表）重排画布对象栈，
+   * 其余对象（标记/预览等）保持原相对顺序置于顶层。
+   * 防止单路更新后对象跳到最顶层导致 z 序错乱。
+   */
+  sortObjects(order) {
+    const byId = this.objects
+    const sorted = []
+    for (const id of order) {
+      const o = byId.get(id)
+      if (o) sorted.push(o)
+    }
+    const rest = this.canvas.getObjects().filter((o) => !o.data || !byId.has(o.data.worldId))
+    this.canvas._objects = [...sorted, ...rest]
+    this.canvas.requestRenderAll()
   }
 
   /** 注册对象（worldBounds 为其世界包围盒，用于裁剪） */

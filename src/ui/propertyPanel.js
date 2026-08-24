@@ -11,14 +11,16 @@ export function initPropertyPanel() {
   if (!section) return { showRoad() {}, showNothing() {} }
 
   return {
-    /** @param {{nodeIndex?: number}} extra */
+    /** @param {{nodeIndex?: number, segmentIndex?: number}} extra */
     showRoad(road, extra) {
       const preset = getRoadPreset(road.preset)
       const nodeCountN = nodeCount(road.points)
-      const nodeLine =
-        extra && extra.nodeIndex != null
-          ? `<dt>节点</dt><dd>${extra.nodeIndex + 1} / ${nodeCountN}（角点/平滑点双击切换）</dd>`
-          : ''
+      let extraLine = ''
+      if (extra && extra.nodeIndex != null) {
+        extraLine = `<dt>节点</dt><dd>${extra.nodeIndex + 1} / ${nodeCountN}（双击切换角点/平滑）</dd>`
+      } else if (extra && extra.segmentIndex != null) {
+        extraLine = `<dt>线段</dt><dd>${extra.segmentIndex + 1}（节点 ${extra.segmentIndex + 1} ~ ${Math.min(extra.segmentIndex + 2, nodeCountN)}）</dd>`
+      }
       section.innerHTML = `
         <h3 class="panel-title">道路属性</h3>
         <dl class="prop-list">
@@ -26,7 +28,7 @@ export function initPropertyPanel() {
           <dt>等级</dt><dd>${preset.label}</dd>
           <dt>节点数</dt><dd>${nodeCountN}</dd>
           <dt>Z 轴</dt><dd>${road.z}</dd>
-          ${nodeLine}
+          ${extraLine}
         </dl>`
     },
     showNothing() {
