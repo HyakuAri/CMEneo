@@ -44,7 +44,10 @@ export function loadDraft() {
 /** 载入后统一迁移旧版节点数据（stride 3 -> 5），并校验结构 */
 export function normalizeMap(m) {
   if (!validateMap(m)) return null
-  for (const r of m.roads) r.points = normalizePoints(r.points)
+  for (const r of m.roads) {
+    r.points = normalizePoints(r.points)
+    r.closed = !!r.closed
+  }
   for (const r of m.regions) r.points = normalizePoints(r.points)
   for (const r of m.rails) r.points = normalizePoints(r.points)
   return m

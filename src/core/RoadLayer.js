@@ -27,26 +27,27 @@ export class RoadLayer {
     this._order = [] // z 升序的道路 id 列表（渲染顺序）
     this._roads = [] // 最近一次同步的道路数据（rebase 重建用）
     this.selectedId = null
+    this._flashId = null
     this._baseX = camera.baseX
     this._baseY = camera.baseY
+    this._lastScale = camera.scale
     camera.subscribe(() => this._onCamera())
   }
 
   _onCamera() {
     const cam = this.camera
-    // rebase：按新基准重建全部对象（left/top 保持 0，避免累积大位移）
-    if (this._baseX !== cam.baseX || this._baseY !== cam.baseY) {
+    // 基准点或缩放变化：统一按当前基准/缩放重建全部对象。
+    // 保证任何绘制时机、任何缩放下，渲染几何都来自最新数据（无损放大）。
+    if (
+      this._baseX !== cam.baseX ||
+      this._baseY !== cam.baseY ||
+      this._lastScale !== cam.scale
+    ) {
       this.sync(this._roads)
-      return
     }
-    // 缩放：更新线宽，保持屏幕宽度恒定
-    for (const entry of this.objs.values()) {
-      entry.obj.set('strokeWidth', entry.width / cam.scale)
-    }
-    this.renderer.canvas.requestRenderAll()
   }
 
-  /** 全量重建（数据变更/rebase 时调用） */
+  /** 全量重建（数据变更/相机变化时调用） */
   sync(roads) {
     this._roads = roads
     for (const id of this.objs.keys()) this.renderer.removeObject(id)
@@ -54,6 +55,7 @@ export class RoadLayer {
     this._order = []
     this._baseX = this.camera.baseX
     this._baseY = this.camera.baseY
+    this._lastScale = this.camera.scale
 
     // 按 z 升序稳定排序，低 z 在底层
     const sorted = roads
@@ -105,7 +107,7 @@ export class RoadLayer {
       ox: n.ox - bx,
       oy: n.oy - by,
     }))
-    const obj = new FabricPath(ptsToPath(local), {
+    const obj = new FabricPath(ptsToPath(local, road.closed), {
       stroke,
       strokeWidth: road.width / this.camera.scale,
       strokeLineCap: 'round',
@@ -122,18 +124,27 @@ export class RoadLayer {
     this.renderer.canvas.requestRenderAll()
   }
 
+  /** 临时闪亮（吸附高亮目标道路），null 清除 */
+  flash(id) {
+    this._flashId = id
+    this._applySelected()
+    this.renderer.canvas.requestRenderAll()
+  }
+
   _applySelected() {
     for (const [id, entry] of this.objs) {
-      entry.obj.set('stroke', id === this.selectedId ? ACCENT : entry.stroke)
+      const isFlash = this._flashId === id
+      const isSelected = id === this.selectedId
+      entry.obj.set('stroke', isFlash || isSelected ? ACCENT : entry.stroke)
     }
   }
 }
 
 /**
- * 节点对象数组（含双手柄） -> SVG path 字符串（直线 L / 三次贝塞尔 C）
- * 段两侧手柄都在自身坐标 -> 直线；否则 C 出向, 入向, 终点
+ * 节点对象数组（含双手柄） -> SVG path 字符串（直线 L / 三次贝塞尔 C / 闭合 Z）
+ * 段两侧手柄都在自身坐标 -> 直线；否则 C 出向, 入向, 终点；closed 时闭合。
  */
-export function ptsToPath(pts) {
+export function ptsToPath(pts, closed = false) {
   let d = `M ${pts[0].x} ${pts[0].y}`
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1]
@@ -146,5 +157,6 @@ export function ptsToPath(pts) {
       d += ` C ${prev.ox} ${prev.oy}, ${cur.ix} ${cur.iy}, ${cur.x} ${cur.y}`
     }
   }
+  if (closed) d += ' Z'
   return d
 }

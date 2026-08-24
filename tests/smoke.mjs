@@ -231,4 +231,66 @@ assert.equal(pers.validateMap({ version: 1, roads: [], regions: [], rails: [], p
 assert.equal(pers.validateMap({ version: 1, roads: [] }), false, '缺字段存档非法')
 assert.equal(pers.validateMap(null), false, 'null 存档非法')
 
+// ---------- 贝塞尔 / 相交 / 插值 ----------
+const P0 = { x: 0, y: 0 }
+const P1 = { x: 1, y: 0 }
+const P2 = { x: 1, y: 1 }
+const P3 = { x: 0, y: 1 }
+const midP = geo.cubicPoint(P0, P1, P2, P3, 0.5)
+assert.ok(Math.abs(midP.x - 0.75) < 1e-9 && Math.abs(midP.y - 0.5) < 1e-9, 'cubicPoint 中点')
+const sp2 = geo.cubicSplit(P0, P1, P2, P3, 0.5)
+const lEnd = geo.cubicPoint(...sp2.left, 1)
+const rStart = geo.cubicPoint(...sp2.right, 0)
+assert.ok(Math.abs(lEnd.x - midP.x) < 1e-9 && Math.abs(rStart.x - midP.x) < 1e-9, 'cubicSplit 连续性')
+const lMid = geo.cubicPoint(...sp2.left, 0.5)
+const origQ = geo.cubicPoint(P0, P1, P2, P3, 0.25)
+assert.ok(Math.abs(lMid.x - origQ.x) < 1e-9 && Math.abs(lMid.y - origQ.y) < 1e-9, 'cubicSplit 形状保持')
+const isect = geo.segmentIntersection({ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 })
+assert.ok(isect && Math.abs(isect.x - 1) < 1e-9 && Math.abs(isect.y - 1) < 1e-9, '线段相交')
+assert.equal(geo.segmentIntersection({ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }), null, '平行不相交')
+assert.ok(geo.nearestOnCurve(P0, P1, P2, P3, 0.75, 0.5).dist < 1e-9, 'nearestOnCurve 线上点')
+
+// ---------- 道路几何：插值 ----------
+const rg = await import('../src/core/roadGeometry.js')
+const straightPts = nodes.normalizePoints([0, 0, 0, 10, 0, 0])
+const split1 = rg.splitRoadAt(straightPts, 0, 0.5, 5, 0)
+assert.equal(nodes.nodeCount(split1), 3, '直线段插值节点数')
+assert.equal(nodes.isCorner(nodes.getNode(split1, 1)), true, '直线段插入角点')
+const curvePts = nodes.normalizePoints([0, 0, 0, 0, 0, 2, 0, 10, 0, 0, 8, -1, 10, 0])
+const split2 = rg.splitRoadAt(curvePts, 0, 0.5, 5, -0.25)
+assert.equal(nodes.nodeCount(split2), 3, '曲线段插值节点数')
+const cn1 = nodes.getNode(split2, 1)
+const midC = geo.cubicPoint({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 8, y: -1 }, { x: 10, y: 0 }, 0.5)
+assert.ok(Math.abs(cn1.x - midC.x) < 1e-6 && Math.abs(cn1.y - midC.y) < 1e-6, '曲线插值点位置')
+const c0 = nodes.getNode(split2, 0)
+const c2n = nodes.getNode(split2, 2)
+const leftMid = geo.cubicPoint({ x: c0.x, y: c0.y }, { x: c0.ox, y: c0.oy }, { x: cn1.ix, y: cn1.iy }, { x: cn1.x, y: cn1.y }, 0.5)
+const origQ2 = geo.cubicPoint({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 8, y: -1 }, { x: 10, y: 0 }, 0.25)
+assert.ok(Math.abs(leftMid.x - origQ2.x) < 1e-6 && Math.abs(leftMid.y - origQ2.y) < 1e-6, '曲线插值形状保持')
+const nr = rg.nearestOnRoad(straightPts, 5, 0.5)
+assert.ok(Math.abs(nr.x - 5) < 1e-9 && Math.abs(nr.t - 0.5) < 1e-9, 'nearestOnRoad')
+assert.equal(rg.samePoint({ x: 0, y: 0 }, { x: 0.0004, y: 0 }), true, 'samePoint 共享判定')
+
+// ---------- 相交检测 ----------
+const ri = await import('../src/core/roadIntersections.js')
+const rA = createRoad({ id: 'a', z: 0, points: [-5, 0, 0, 5, 0, 0] })
+const rB = createRoad({ id: 'b', z: 0, points: [0, -5, 0, 0, 5, 0] })
+const roads2 = [rA, rB]
+assert.equal(ri.applyIntersections(roads2), true, '同 z 相交检测')
+assert.equal(nodes.nodeCount(rA.points), 3, '路 A 插入共享节点')
+assert.equal(nodes.nodeCount(rB.points), 3, '路 B 插入共享节点')
+const ia = nodes.getNode(rA.points, 1)
+const ib = nodes.getNode(rB.points, 1)
+assert.ok(Math.abs(ia.x - ib.x) < 1e-9 && Math.abs(ia.y - ib.y) < 1e-9, '共享交点重合')
+assert.equal(ri.applyIntersections(roads2), false, '再次检测无变化')
+const rC = createRoad({ id: 'c', z: 1, points: [0, -5, 0, 0, 5, 0] })
+assert.equal(ri.applyIntersections([rA, rC]), false, 'z 不一致不设路口')
+assert.equal(ri.isSharedIntersection(roads2, 'a', 1), true, '共享路口判定')
+
+// ---------- 节点工具 ----------
+assert.equal(nodes.nodeCount(nodes.removeVertex(roadPts, 1).points), 2, 'removeVertex 中间节点')
+assert.equal(nodes.nodeCount(nodes.insertNode(roadPts, 1, { x: 5, y: 5 })), 4, 'insertNode')
+const closedRoad = createRoad({ id: 'r2', preset: 'primary', points: [1, 2, 0, 3, 4, 0], closed: true })
+assert.equal(closedRoad.closed, true, 'closed 标记')
+
 console.log('smoke: ALL PASS')

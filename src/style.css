@@ -340,6 +340,22 @@ button:disabled {
   word-break: break-all;
 }
 
+.z-input {
+  width: 72px;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+}
+
+.z-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+
 /* 底部状态栏 */
 .status-bar {
   display: flex;

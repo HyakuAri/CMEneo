@@ -28,7 +28,7 @@ export function createEmptyMap() {
 }
 
 /** 创建道路数据对象（points 为扁平节点数组，自动归一化到 stride 5） */
-export function createRoad({ id, z = 0, preset = 'secondary', points = [], ...overrides } = {}) {
+export function createRoad({ id, z = 0, preset = 'secondary', points = [], closed = false, ...overrides } = {}) {
   const p = getRoadPreset(preset)
   return {
     id,
@@ -37,6 +37,7 @@ export function createRoad({ id, z = 0, preset = 'secondary', points = [], ...ov
     width: p.width,
     color: p.color,
     outlineColor: p.outlineColor,
+    closed,
     points: normalizePoints(points),
     ...overrides,
   }

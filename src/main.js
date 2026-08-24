@@ -31,11 +31,22 @@ import {
 import { initStatusBar, updateStatus } from './ui/statusbar.js'
 import { initZoomControl } from './ui/zoom-control.js'
 import { initPropertyPanel } from './ui/propertyPanel.js'
+import { applyIntersections } from './core/roadIntersections.js'
+import { roundCoord } from './models/nodes.js'
 
 initMenuBar()
 initToolbar()
 initStatusBar()
-const propertyPanel = initPropertyPanel()
+const propertyPanel = initPropertyPanel({
+  onNodeZChange: (roadId, nodeIndex, z) => {
+    const road = store.getRoad(roadId)
+    if (!road || nodeIndex == null) return
+    const k = nodeIndex * 7
+    road.points[k + 2] = roundCoord(z)
+    store.updateRoad(roadId, { points: [...road.points] })
+    updateStatus({ message: `节点 Z 轴已设为 ${z}` })
+  },
+})
 
 // ---- 画布与相机 ----
 const container = document.querySelector('#canvas-container')
@@ -58,20 +69,6 @@ function coordDecimals(scale) {
 const store = new MapStore()
 const roadLayer = new RoadLayer(renderer, camera)
 
-const draft = loadDraft()
-if (draft) {
-  store.setMap(draft)
-  updateStatus({ message: '已载入本地草稿' })
-}
-
-// store 变更 -> 渲染重建 + 草稿自动保存（防抖）
-let saveTimer = null
-store.subscribe((map) => {
-  roadLayer.sync(map.roads)
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => saveDraft(map), 500)
-})
-
 // ---- 工具 ----
 const selectTool = new SelectTool({
   container,
@@ -90,6 +87,36 @@ const penTool = new PenTool({
   renderer,
   selectTool,
 })
+
+// store 变更 -> 渲染重建 + 自动路口 + 草稿自动保存（防抖）
+let saveTimer = null
+store.subscribe((map) => {
+  roadLayer.sync(map.roads)
+  // z 一致的道路交叉自动设为路口（共享节点，贝塞尔插值保形）
+  if (applyIntersections(map.roads)) {
+    roadLayer.sync(map.roads)
+    selectTool.refresh()
+  }
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => saveDraft(map), 500)
+})
+
+// 启动数据源：本地草稿优先，否则加载测试地图
+const draft = loadDraft()
+if (draft) {
+  store.setMap(draft)
+  updateStatus({ message: '已载入本地草稿' })
+} else {
+  fetch('/cities-map.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((m) => {
+      if (m) {
+        store.setMap(m)
+        updateStatus({ message: '已载入测试地图（cities-map.json）' })
+      }
+    })
+    .catch(() => {})
+}
 
 onToolChange((id) => {
   if (id !== 'pen') penTool.cancel()

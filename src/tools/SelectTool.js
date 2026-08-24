@@ -19,11 +19,14 @@ import {
   getNode,
   roundCoord,
   deleteNode,
+  removeVertex,
   isCorner,
   STRIDE,
 } from '../models/nodes.js'
-import { distToPolyline, pointToSegmentDistance } from '../utils/geometry.js'
+import { nearestOnRoad, splitRoadAt } from '../core/roadGeometry.js'
+import { isSharedIntersection } from '../core/roadIntersections.js'
 import { getActiveTool } from '../ui/toolbar.js'
+import { updateStatus } from '../ui/statusbar.js'
 
 const NODE_HIT_PX = 6 // 节点命中半径（与节点标记尺寸相当，点击线不误中节点）
 const HANDLE_HIT_PX = 10 // 手柄命中半径
@@ -77,7 +80,7 @@ export class SelectTool {
         this.nodeIndex === null &&
         this.segmentIndex === null
       ) {
-        const seg = this._nearestSegment(p, hit.roadId)
+        const seg = hit.segIndex ?? 0
         this.select(hit.roadId, null, seg)
         this.drag = {
           type: 'segment',
@@ -146,9 +149,53 @@ export class SelectTool {
       e.preventDefault()
       const p = this._pointer(e)
       const hit = this._hitTest(p)
-      if (hit && hit.type === 'node') {
+      if (!hit) return
+      if (hit.type === 'node') {
         this._toggleNodeType(hit.roadId, hit.nodeIndex)
+      } else if (hit.type === 'road') {
+        // 双击非节点线段处：插值新点（贝塞尔细分保形）
+        const road = this.store.getRoad(hit.roadId)
+        if (!road) return
+        road.points = splitRoadAt(road.points, hit.segIndex, hit.t, hit.x, hit.y)
+        this.store.updateRoad(hit.roadId, { points: road.points })
       }
+    })
+
+    // 右键删除节点（路口节点受保护）
+    this.container.addEventListener('contextmenu', (e) => {
+      if (getActiveTool() !== 'select') return
+      e.preventDefault()
+      const p = this._pointer(e)
+      const hit = this._hitTest(p)
+      if (!hit || hit.type !== 'node') return
+      const roads = this.store.getMap().roads
+      if (isSharedIntersection(roads, hit.roadId, hit.nodeIndex)) {
+        updateStatus({ message: '路口节点为共享节点，不可删除' })
+        return
+      }
+      const road = this.store.getRoad(hit.roadId)
+      if (!road) return
+      const res = removeVertex(road.points, hit.nodeIndex)
+      if (res.action === 'remove') {
+        this.store.removeRoad(hit.roadId)
+        this.select(null, null, null)
+      } else if (res.action === 'shorten' || res.action === 'vertex') {
+        this.store.updateRoad(hit.roadId, { points: res.points })
+        if (res.action === 'shorten') this.select(hit.roadId, null, null)
+      }
+      updateStatus({ message: '已删除节点' })
+    })
+
+    // 节点 Z 轴（按节点属性，无平滑过渡）
+    document.addEventListener('keydown', (e) => {
+      if (getActiveTool() !== 'select' || this.nodeIndex === null) return
+      if (e.key !== 'PageUp' && e.key !== 'PageDown') return
+      e.preventDefault()
+      const road = this.store.getRoad(this.selectedId)
+      if (!road) return
+      const k = this.nodeIndex * STRIDE
+      road.points[k + 2] = roundCoord(road.points[k + 2] + (e.key === 'PageUp' ? 1 : -1))
+      this.store.updateRoad(this.selectedId, { points: [...road.points] })
     })
   }
 
@@ -172,20 +219,22 @@ export class SelectTool {
         }
       }
     }
-    // 2) 道路线：取最上层（z 最大，其次后插入）的命中道路
+    // 2) 道路线（贝塞尔曲线感知）：取最上层（z 最大，其次后插入）的命中道路
+    const w = this.camera.screenToWorld(p.x, p.y)
     const roads = this.store.getMap().roads
     let topRoad = null
     let topRank = -1
+    let topNear = null
     for (let ri = 0; ri < roads.length; ri++) {
       const road = roads[ri]
-      const pts = nodeList(road.points)
-      if (pts.length < 2) continue
-      const sp = pts.map((n) => this.camera.worldToScreen(n.x, n.y))
-      if (distToPolyline(p.x, p.y, sp) <= ROAD_HIT_PX) {
+      if (nodeCount(road.points) < 2) continue
+      const near = nearestOnRoad(road.points, w.x, w.y)
+      if (near && near.dist * this.camera.scale <= ROAD_HIT_PX) {
         const rank = road.z * 1e6 + ri // z 优先，后插入者更上层
         if (rank > topRank) {
           topRank = rank
           topRoad = road
+          topNear = near
         }
       }
     }
@@ -198,7 +247,14 @@ export class SelectTool {
           return { type: 'node', roadId: topRoad.id, nodeIndex: i, wx: pts[i].x, wy: pts[i].y }
         }
       }
-      return { type: 'road', roadId: topRoad.id }
+      return {
+        type: 'road',
+        roadId: topRoad.id,
+        segIndex: topNear.segIndex,
+        t: topNear.t,
+        x: topNear.x,
+        y: topNear.y,
+      }
     }
     // 4) 无道路线命中：孤立节点兜底（最近者）
     let bestNode = null
@@ -216,25 +272,6 @@ export class SelectTool {
     }
     if (bestNode) return { type: 'node', ...bestNode }
     return null
-  }
-
-  /** 命中道路的最近线段索引（节点 i 到 i+1） */
-  _nearestSegment(p, roadId) {
-    const road = this.store.getRoad(roadId)
-    if (!road) return 0
-    const pts = nodeList(road.points)
-    let best = 0
-    let bestD = Infinity
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = this.camera.worldToScreen(pts[i].x, pts[i].y)
-      const b = this.camera.worldToScreen(pts[i + 1].x, pts[i + 1].y)
-      const d = pointToSegmentDistance(p.x, p.y, a.x, a.y, b.x, b.y)
-      if (d < bestD) {
-        bestD = d
-        best = i
-      }
-    }
-    return best
   }
 
   // ---------- 选择 ----------
@@ -460,6 +497,11 @@ export class SelectTool {
   }
 
   // ---------- 相机 / store 联动 ----------
+
+  /** 外部强制刷新标记（如相交检测插入节点后） */
+  refresh() {
+    this._rebuildMarkers()
+  }
 
   _onCamera() {
     if (this._baseX !== this.camera.baseX || this._baseY !== this.camera.baseY) {

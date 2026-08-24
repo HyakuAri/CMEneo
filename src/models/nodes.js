@@ -124,6 +124,48 @@ export function deleteNode(points, index) {
 }
 
 /**
+ * 移除一个顶点（折线去拐点）：端点 -> 缩短；中间节点 -> 移除并直连相邻节点。
+ * 返回 { action: 'none' | 'shorten' | 'vertex', points? }
+ */
+export function removeVertex(points, index) {
+  const n = nodeCount(points)
+  if (index < 0 || index >= n) return { action: 'none' }
+  if (n <= 2) return { action: 'remove' }
+  if (index === 0 || index === n - 1) {
+    const out = points.slice()
+    out.splice(index * STRIDE, STRIDE)
+    return { action: 'shorten', points: out }
+  }
+  const out = points.slice()
+  out.splice(index * STRIDE, STRIDE) // 移除节点 i
+  // 相邻节点改为角点（直连）
+  const pk = (index - 1) * STRIDE
+  out[pk + 5] = roundCoord(out[pk]) // 前节点的出向手柄 = 自身
+  out[pk + 6] = roundCoord(out[pk + 1])
+  const nk = index * STRIDE
+  out[nk + 3] = roundCoord(out[nk]) // 后节点的入向手柄 = 自身
+  out[nk + 4] = roundCoord(out[nk + 1])
+  return { action: 'vertex', points: out }
+}
+
+/** 在指定节点下标处插入一个节点（7 值），返回新数组 */
+export function insertNode(points, index, node) {
+  const out = points.slice()
+  out.splice(
+    index * STRIDE,
+    0,
+    roundCoord(node.x),
+    roundCoord(node.y),
+    roundCoord(node.z ?? 0),
+    roundCoord(node.ix ?? node.x),
+    roundCoord(node.iy ?? node.y),
+    roundCoord(node.ox ?? node.x),
+    roundCoord(node.oy ?? node.y)
+  )
+  return out
+}
+
+/**
  * 归一化节点数组：
  *   stride 7 -> 逐值归整到 1mm；
  *   stride 5 旧数据（x,y,z,hx,hy 单出向手柄）-> 入向=自身坐标，出向=旧手柄；

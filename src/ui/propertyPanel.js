@@ -1,12 +1,12 @@
 /**
- * 右侧属性面板：显示选中对象属性（当前支持道路）
- * 后续步骤扩展区域/铁路/POI 与可编辑控件（Z 值、颜色等）。
+ * 右侧属性面板：显示选中对象属性（道路/节点/线段）
+ * 节点选中时显示 Z 值（按节点属性，无平滑过渡）并支持输入修改。
  */
 
-import { nodeCount } from '../models/nodes.js'
+import { nodeCount, getNode } from '../models/nodes.js'
 import { getRoadPreset } from '../models/roadPresets.js'
 
-export function initPropertyPanel() {
+export function initPropertyPanel({ onNodeZChange } = {}) {
   const section = document.querySelector('#property-panel .panel-section')
   if (!section) return { showRoad() {}, showNothing() {} }
 
@@ -15,13 +15,17 @@ export function initPropertyPanel() {
     showRoad(road, extra) {
       const preset = getRoadPreset(road.preset)
       const nodeCountN = nodeCount(road.points)
-      let extraLine = ''
+      let extraHtml = ''
       if (extra && extra.nodeIndex != null) {
-        extraLine = `<dt>节点</dt><dd>${extra.nodeIndex + 1} / ${nodeCountN}（双击切换角点/平滑）</dd>`
+        const node = getNode(road.points, extra.nodeIndex)
+        extraHtml = `
+          <dt>节点</dt><dd>${extra.nodeIndex + 1} / ${nodeCountN}（双击切换角点/平滑）</dd>
+          <dt>Z 轴</dt>
+          <dd><input type="number" class="z-input" data-z-input value="${node.z}" step="1" /></dd>`
       } else if (extra && extra.segmentIndex != null) {
-        extraLine = `<dt>线段</dt><dd>${extra.segmentIndex + 1}（节点 ${extra.segmentIndex + 1} ~ ${Math.min(extra.segmentIndex + 2, nodeCountN)}）</dd>`
+        extraHtml = `<dt>线段</dt><dd>${extra.segmentIndex + 1}（节点 ${extra.segmentIndex + 1} ~ ${Math.min(extra.segmentIndex + 2, nodeCountN)}，双击插值）</dd>`
       } else {
-        extraLine = `<dt>提示</dt><dd>拖动平移整条；再次点击可选中线段</dd>`
+        extraHtml = `<dt>提示</dt><dd>拖动平移整条；再次点击可选中线段</dd>`
       }
       section.innerHTML = `
         <h3 class="panel-title">道路属性</h3>
@@ -30,8 +34,16 @@ export function initPropertyPanel() {
           <dt>等级</dt><dd>${preset.label}</dd>
           <dt>节点数</dt><dd>${nodeCountN}</dd>
           <dt>Z 轴</dt><dd>${road.z}</dd>
-          ${extraLine}
+          ${extraHtml}
         </dl>`
+
+      const zInput = section.querySelector('[data-z-input]')
+      if (zInput && onNodeZChange) {
+        zInput.addEventListener('change', () => {
+          const v = Number(zInput.value)
+          if (Number.isFinite(v)) onNodeZChange(road.id, extra.nodeIndex, v)
+        })
+      }
     },
     showNothing() {
       section.innerHTML = `
