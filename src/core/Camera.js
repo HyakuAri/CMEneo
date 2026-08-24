@@ -1,0 +1,102 @@
+/**
+ * Camera：世界坐标（单位 km）与屏幕坐标（CSS 像素）的映射
+ *
+ * 约定：1 世界单位 = 1km；初始缩放 BASE_SCALE = 20 px/km 视为 100%。
+ * 变换公式：screen = world * scale + offset
+ *   offsetX/offsetY 为世界原点在屏幕上的位置（px）
+ *
+ * 纯逻辑类，不依赖 DOM。任何状态变更会通知订阅者（网格、渲染器、状态栏等）。
+ */
+
+export const BASE_SCALE = 20 // px/km，初始缩放 = 100%
+export const MIN_SCALE = 0.2 // 最小缩放（px/km）
+export const MAX_SCALE = 400 // 最大缩放（px/km）
+
+export class Camera {
+  constructor({ offsetX = 0, offsetY = 0, scale = BASE_SCALE } = {}) {
+    this.offsetX = offsetX
+    this.offsetY = offsetY
+    this._scale = scale
+    this._listeners = new Set()
+  }
+
+  get scale() {
+    return this._scale
+  }
+
+  /** 订阅相机变化，返回取消订阅函数 */
+  subscribe(fn) {
+    this._listeners.add(fn)
+    return () => this._listeners.delete(fn)
+  }
+
+  _notify() {
+    for (const fn of this._listeners) fn(this)
+  }
+
+  worldToScreen(x, y) {
+    return {
+      x: x * this._scale + this.offsetX,
+      y: y * this._scale + this.offsetY,
+    }
+  }
+
+  screenToWorld(sx, sy) {
+    return {
+      x: (sx - this.offsetX) / this._scale,
+      y: (sy - this.offsetY) / this._scale,
+    }
+  }
+
+  /** 按屏幕像素平移 */
+  panBy(dx, dy) {
+    this.offsetX += dx
+    this.offsetY += dy
+    this._notify()
+  }
+
+  _clamp(scale) {
+    return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale))
+  }
+
+  /**
+   * 设置缩放。anchor 为屏幕坐标（可选），
+   * 缩放时保持 anchor 对应的世界点位置不动（光标处缩放）。
+   */
+  setScale(scale, anchor) {
+    const next = this._clamp(scale)
+    if (next === this._scale) return
+    if (anchor) {
+      const w = this.screenToWorld(anchor.x, anchor.y)
+      this.offsetX = anchor.x - w.x * next
+      this.offsetY = anchor.y - w.y * next
+    }
+    this._scale = next
+    this._notify()
+  }
+
+  /** 按倍数缩放，factor > 1 放大 */
+  zoomBy(factor, anchor) {
+    this.setScale(this._scale * factor, anchor)
+  }
+
+  /** 重置视图：恢复初始缩放，并把世界原点置于屏幕 (centerX, centerY) */
+  reset(centerX, centerY) {
+    this._scale = BASE_SCALE
+    this.offsetX = centerX
+    this.offsetY = centerY
+    this._notify()
+  }
+
+  /** 当前视口的世界包围盒（用于视口裁剪与网格绘制） */
+  viewportWorldBounds(width, height) {
+    const tl = this.screenToWorld(0, 0)
+    const br = this.screenToWorld(width, height)
+    return {
+      minX: Math.min(tl.x, br.x),
+      minY: Math.min(tl.y, br.y),
+      maxX: Math.max(tl.x, br.x),
+      maxY: Math.max(tl.y, br.y),
+    }
+  }
+}

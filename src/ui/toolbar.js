@@ -21,6 +21,13 @@ const TOOLS = [
 ]
 
 let activeTool = 'select'
+const toolListeners = new Set()
+
+/** 订阅工具切换（如光标样式、状态栏同步） */
+export function onToolChange(fn) {
+  toolListeners.add(fn)
+  return () => toolListeners.delete(fn)
+}
 
 /** 渲染工具栏并绑定点击切换 */
 export function initToolbar() {
@@ -45,10 +52,12 @@ export function getActiveTool() {
 
 export function setActiveTool(id) {
   if (!TOOLS.some((t) => t.id === id)) return
+  if (id === activeTool) return
   activeTool = id
   document.querySelectorAll('[data-tool]').forEach((btn) => {
     const on = btn.dataset.tool === id
     btn.classList.toggle('active', on)
     btn.setAttribute('aria-pressed', String(on))
   })
+  for (const fn of toolListeners) fn(id)
 }
