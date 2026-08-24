@@ -181,6 +181,11 @@ export class PenTool {
       } else if (e.key === 'Backspace') {
         e.preventDefault()
         this._popNode()
+      } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+        // 钢笔模式：调整当前绘制道路的 Z（作用于整条正在绘制的路）
+        e.preventDefault()
+        this.draft.z = (this.draft.z ?? 0) + (e.key === 'PageUp' ? 1 : -1)
+        updateStatus({ z: this.draft.z, message: `绘制 Z：${this.draft.z}` })
       }
     })
   }
@@ -238,7 +243,7 @@ export class PenTool {
   }
 
   _startDraft() {
-    this.draft = { preset: 'secondary', points: [] }
+    this.draft = { preset: 'secondary', points: [], z: 0 }
     this.pending = null
     this.dragHandle = null
     this.cursor = null
@@ -248,7 +253,7 @@ export class PenTool {
     this.connectors = null
     this.closureLine = null
     this._lastPath = null
-    updateStatus({ message: '钢笔绘制：单击加点，拖动出曲线，靠近首点闭环，靠近线段吸附，Enter 完成，Esc 取消' })
+    updateStatus({ z: 0, message: '钢笔绘制：单击加点，拖动出曲线，PageUp/Down 调 Z，Enter 完成，Esc 取消' })
   }
 
   _pointer(e) {
@@ -420,11 +425,12 @@ export class PenTool {
   _finish(closed) {
     if (!this.draft) return
     const pts = [...this.draft.points]
+    const z = this.draft.z ?? 0
     this._cleanup()
     if (nodeCount(pts) >= 2) {
-      const road = this.store.addRoad({ preset: 'secondary', points: pts, z: 0, closed })
+      const road = this.store.addRoad({ preset: 'secondary', points: pts, z, closed })
       this.selectTool.select(road.id)
-      updateStatus({ message: `已添加${closed ? '闭合' : ''}道路 ${road.id}` })
+      updateStatus({ message: `已添加${closed ? '闭合' : ''}道路 ${road.id}（Z=${z}）` })
     } else {
       updateStatus({ message: '道路至少需要 2 个节点' })
     }
@@ -450,6 +456,7 @@ export class PenTool {
     this._lastPath = null
     this.roadLayer.flash(null)
     this._updateSnapMarker()
+    updateStatus({ z: null })
     this.renderer.canvas.requestRenderAll()
   }
 

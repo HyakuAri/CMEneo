@@ -117,14 +117,18 @@ export class SelectTool {
       // 节点/手柄
       this.select(hit.roadId, hit.nodeIndex, null)
       if (hit.type === 'node' || hit.type === 'in' || hit.type === 'out') {
+        const road = this.store.getRoad(hit.roadId)
         this.drag = {
           type: hit.type,
-          road: this.store.getRoad(hit.roadId),
+          road,
           index: hit.nodeIndex,
           lastX: hit.wx ?? w.x,
           lastY: hit.wy ?? w.y,
           changed: false,
           extraRoads: [],
+          // 拖动开始时一次性检测共享路口伙伴（此后移动期间不再重新检测，
+          // 避免拖动节点偏离后检测失效导致"没有一起移动"）
+          shared: hit.type === 'node' && road ? this._sharedNodes(road, hit.nodeIndex) : [],
         }
         this.container.setPointerCapture(e.pointerId)
       }
@@ -343,7 +347,7 @@ export class SelectTool {
       this._translateNode(pts, this.drag.index, dx, dy)
       // 共享路口：默认两条路一起移动；按住 Alt 单独移动（解除相交）
       if (!alt) {
-        for (const o of this._sharedNodes(road, this.drag.index)) {
+        for (const o of this.drag.shared || []) {
           this._translateNode(o.points, o.index, dx, dy)
           if (!this.drag.extraRoads.includes(o.road)) this.drag.extraRoads.push(o.road)
         }
