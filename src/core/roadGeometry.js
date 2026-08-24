@@ -98,7 +98,6 @@ export function splitRoadAt(points, segIndex, t, x, y, closed = false) {
     }
     const tC = Math.min(0.999, Math.max(0.001, t))
     const { left, right } = cubicSplit(info.aPt, info.c1, info.c2, info.bPt, tC)
-    const M = right[0]
     const out = points.slice()
     const aIdx = (n - 1) * STRIDE
     const bIdx = 0
@@ -107,8 +106,8 @@ export function splitRoadAt(points, segIndex, t, x, y, closed = false) {
     out[bIdx + 3] = roundCoord(right[2].x)
     out[bIdx + 4] = roundCoord(right[2].y)
     return insertNode(out, n, {
-      x: M.x,
-      y: M.y,
+      x: roundCoord(x),
+      y: roundCoord(y),
       z: info.a.z,
       ix: left[2].x,
       iy: left[2].y,
@@ -124,7 +123,6 @@ export function splitRoadAt(points, segIndex, t, x, y, closed = false) {
   }
   const tC = Math.min(0.999, Math.max(0.001, t))
   const { left, right } = cubicSplit(info.aPt, info.c1, info.c2, info.bPt, tC)
-  const M = right[0]
   const out = points.slice()
   const aIdx = segIndex * STRIDE
   const bIdx = (segIndex + 1) * STRIDE
@@ -132,9 +130,10 @@ export function splitRoadAt(points, segIndex, t, x, y, closed = false) {
   out[aIdx + 6] = roundCoord(left[1].y)
   out[bIdx + 3] = roundCoord(right[2].x)
   out[bIdx + 4] = roundCoord(right[2].y)
+  // 节点位置用传入的 (x, y)：两条路的交点插入相同坐标 -> 共享节点完全重合
   return insertNode(out, segIndex + 1, {
-    x: M.x,
-    y: M.y,
+    x: roundCoord(x),
+    y: roundCoord(y),
     z: info.a.z,
     ix: left[2].x,
     iy: left[2].y,

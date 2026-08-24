@@ -11,7 +11,7 @@
  */
 
 import { Canvas as FabricCanvas } from 'fabric'
-
+fabric.Object.prototype.objectCaching = false
 /** 渲染中间值上限（px）：GPU 浮点精度约 2^24，留 128 倍余量避免任何可见失真 */
 const MAX_INTERMEDIATE = 131072 // 2^17
 

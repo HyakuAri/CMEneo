@@ -55,6 +55,7 @@ export class PenTool {
     this.cursor = null
     this.alt = false
     this.snap = null // { roadId, segIndex, t, x, y }
+    this.pendingZ = 0 // 未开始绘制时预调的 Z
     this.previewLine = null
     this.dots = []
     this.handleMarkers = []
@@ -170,22 +171,34 @@ export class PenTool {
     })
 
     document.addEventListener('keydown', (e) => {
-      if (!this.active || !this.draft) return
+      if (!this.active) return
       if (e.key === 'Escape') {
-        e.preventDefault()
-        this.cancel()
+        if (this.draft) {
+          e.preventDefault()
+          this.cancel()
+        }
       } else if (e.key === 'Enter') {
-        e.preventDefault()
-        this._commitPending()
-        this._finish(false)
+        if (this.draft) {
+          e.preventDefault()
+          this._commitPending()
+          this._finish(false)
+        }
       } else if (e.key === 'Backspace') {
-        e.preventDefault()
-        this._popNode()
+        if (this.draft) {
+          e.preventDefault()
+          this._popNode()
+        }
       } else if (e.key === 'PageUp' || e.key === 'PageDown') {
-        // 钢笔模式：调整当前绘制道路的 Z（作用于整条正在绘制的路）
+        // 钢笔模式：调整绘制道路的 Z（未开始绘制也可预调）
         e.preventDefault()
-        this.draft.z = (this.draft.z ?? 0) + (e.key === 'PageUp' ? 1 : -1)
-        updateStatus({ z: this.draft.z, message: `绘制 Z：${this.draft.z}` })
+        const delta = e.key === 'PageUp' ? 1 : -1
+        if (this.draft) {
+          this.draft.z = (this.draft.z ?? 0) + delta
+          updateStatus({ z: this.draft.z, message: `绘制 Z：${this.draft.z}` })
+        } else {
+          this.pendingZ += delta
+          updateStatus({ z: this.pendingZ, message: `将绘制 Z：${this.pendingZ}` })
+        }
       }
     })
   }
@@ -243,7 +256,7 @@ export class PenTool {
   }
 
   _startDraft() {
-    this.draft = { preset: 'secondary', points: [], z: 0 }
+    this.draft = { preset: 'secondary', points: [], z: this.pendingZ ?? 0 }
     this.pending = null
     this.dragHandle = null
     this.cursor = null

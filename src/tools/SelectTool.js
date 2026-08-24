@@ -345,11 +345,12 @@ export class SelectTool {
       this._translateNode(pts, i + 1, dx, dy)
     } else if (this.drag.type === 'node') {
       this._translateNode(pts, this.drag.index, dx, dy)
-      // 共享路口：默认两条路一起移动；按住 Alt 单独移动（解除相交）
+      // 共享路口：默认两条路一起移动（同步渲染伙伴路）；按住 Alt 单独移动（解除相交）
       if (!alt) {
         for (const o of this.drag.shared || []) {
           this._translateNode(o.points, o.index, dx, dy)
           if (!this.drag.extraRoads.includes(o.road)) this.drag.extraRoads.push(o.road)
+          this.roadLayer.updateRoad(o.road) // 一起动时同步渲染，避免松手才跳变
         }
       }
     } else {
