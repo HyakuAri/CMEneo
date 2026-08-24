@@ -1,0 +1,257 @@
+/* ============================================================
+ * 架空地图矢量编辑器 · 全局样式
+ * 设计基调：类高德/百度地图的简约平面风格（纯色块、无 3D/光影）
+ * 分节：
+ *   1. 设计令牌（Design Tokens / CSS 变量）
+ *   2. CSS Reset 与基础排版
+ *   3. 应用网格布局（顶栏 / 工具栏 / 工作区 / 属性面板 / 状态栏）
+ *   4. 各区域组件样式
+ * ============================================================ */
+
+/* ---------- 1. 设计令牌 ---------- */
+:root {
+  /* 颜色（浅色主题，默认） */
+  --bg: #f4f5f7;
+  --panel-bg: #ffffff;
+  --panel-border: #dcdde0;
+  --text-primary: #24292f;
+  --text-secondary: #6b7280;
+  --accent: #1a73e8;
+  --accent-soft: #e8f0fe;
+  --tool-active-bg: var(--accent-soft);
+  --tool-active-color: var(--accent);
+  --danger: #d93025;
+  --divider: #e8e9eb;
+
+  /* 布局尺寸 */
+  --menu-height: 36px;
+  --toolbar-width: 44px;
+  --panel-width: 264px;
+  --status-height: 26px;
+
+  /* 字体 */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New",
+    monospace;
+
+  /* 圆角与阴影 */
+  --radius: 6px;
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* 暗色主题令牌：第 15 步接入主题切换后启用
+[data-theme="dark"] {
+  --bg: #1e1f22;
+  --panel-bg: #2b2d31;
+  --panel-border: #3a3d42;
+  --text-primary: #e6e6e6;
+  --text-secondary: #9a9da3;
+  ...
+}
+*/
+
+/* ---------- 2. CSS Reset 与基础排版 ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none; /* 编辑器类应用，避免拖拽误选文本 */
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* ---------- 3. 应用网格布局 ---------- */
+#app {
+  display: grid;
+  height: 100vh;
+  grid-template-columns: var(--toolbar-width) 1fr var(--panel-width);
+  grid-template-rows: var(--menu-height) 1fr var(--status-height);
+  grid-template-areas:
+    "menu  menu  menu"
+    "tools work  props"
+    "status status status";
+}
+
+.menu-bar {
+  grid-area: menu;
+}
+
+.tool-bar {
+  grid-area: tools;
+}
+
+.workspace {
+  grid-area: work;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.property-panel {
+  grid-area: props;
+}
+
+.status-bar {
+  grid-area: status;
+}
+
+/* ---------- 4. 区域组件样式 ---------- */
+
+/* 顶部菜单栏 */
+.menu-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--panel-border);
+  box-shadow: var(--shadow-panel);
+}
+
+.menu-item {
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  color: var(--text-primary);
+}
+
+.menu-item:hover {
+  background: var(--bg);
+}
+
+.menu-item .menu-caret {
+  margin-left: 4px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+/* 左侧工具栏 */
+.tool-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: var(--panel-bg);
+  border-right: 1px solid var(--panel-border);
+}
+
+.tool-divider {
+  width: 28px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--divider);
+}
+
+.tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+}
+
+.tool-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.tool-btn:hover {
+  background: var(--bg);
+  color: var(--text-primary);
+}
+
+.tool-btn.active {
+  background: var(--tool-active-bg);
+  color: var(--tool-active-color);
+}
+
+/* 中央画布容器（渲染引擎在第 2 步挂载 fabric canvas 到此） */
+.canvas-container {
+  position: absolute;
+  inset: 0;
+}
+
+.canvas-container canvas {
+  display: block;
+}
+
+/* 右侧属性面板 */
+.property-panel {
+  background: var(--panel-bg);
+  border-left: 1px solid var(--panel-border);
+  overflow-y: auto;
+}
+
+.panel-section {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.panel-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 12px 0;
+  text-align: center;
+}
+
+/* 底部状态栏 */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--panel-bg);
+  border-top: 1px solid var(--panel-border);
+  white-space: nowrap;
+}
+
+.status-bar .status-spacer {
+  flex: 1;
+}
+
+.status-value {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}

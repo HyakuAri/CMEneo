@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>架空地图编辑器</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- 顶部菜单栏（由 src/ui/menubar.js 填充） -->
+      <header id="menu-bar" class="menu-bar" aria-label="菜单栏"></header>
+
+      <!-- 左侧工具栏（由 src/ui/toolbar.js 填充） -->
+      <aside id="tool-bar" class="tool-bar" aria-label="工具栏"></aside>
+
+      <!-- 中央工作区：无限画布挂载点（第 2 步由渲染引擎接管） -->
+      <main id="workspace" class="workspace">
+        <div id="canvas-container" class="canvas-container"></div>
+      </main>
+
+      <!-- 右侧属性面板（第 3+ 步填充选中对象属性） -->
+      <aside id="property-panel" class="property-panel" aria-label="属性面板">
+        <div class="panel-section">
+          <h3 class="panel-title">属性</h3>
+          <p class="panel-hint" id="property-hint">未选中对象</p>
+        </div>
+      </aside>
+
+      <!-- 底部状态栏（由 src/ui/statusbar.js 填充） -->
+      <footer id="status-bar" class="status-bar" aria-label="状态栏"></footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
