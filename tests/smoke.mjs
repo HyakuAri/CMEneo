@@ -29,8 +29,10 @@ assert.equal(cam.scale, MIN_SCALE, 'clamp min')
 
 const c2 = new Camera({ offsetX: 500, offsetY: 300, scale: BASE_SCALE })
 const vb = c2.viewportWorldBounds(1000, 600)
-assert.equal(vb.minX, -25, 'bounds minX')
-assert.equal(vb.maxX, 25, 'bounds maxX')
+assert.equal(vb.minX, -1000 / (2 * BASE_SCALE), 'bounds minX')
+assert.equal(vb.maxX, 1000 / (2 * BASE_SCALE), 'bounds maxX')
+assert.equal(vb.minY, -600 / (2 * BASE_SCALE), 'bounds minY')
+assert.equal(vb.maxY, 600 / (2 * BASE_SCALE), 'bounds maxY')
 
 let notified = 0
 const unsub = c2.subscribe(() => notified++)
@@ -131,5 +133,27 @@ assert.equal(store.getRoad(road.id).z, 2, 'updateRoad')
 assert.ok(store.removeRoad(road.id), 'removeRoad')
 assert.equal(store.getRoad(road.id), undefined, 'remove 后不存在')
 assert.equal(events, 3, '变更事件触发（增/改/删各一次）')
+
+// ---------- 几何工具 ----------
+const geo = await import('../src/utils/geometry.js')
+assert.equal(geo.distToPolyline(5, 0, [{ x: 0, y: 0 }, { x: 10, y: 0 }]), 0, '点在线上')
+assert.equal(geo.distToPolyline(5, 3, [{ x: 0, y: 0 }, { x: 10, y: 0 }]), 3, '点到线段距离')
+assert.equal(geo.distToPolyline(20, 0, [{ x: 0, y: 0 }, { x: 10, y: 0 }]), 10, '端点外距离')
+assert.equal(geo.distToPolyline(5, 0, [{ x: 0, y: 0 }]), Infinity, '单点无距离')
+assert.equal(
+  geo.distToPolyline(2, 1, [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+  ]),
+  1,
+  '折线最近段'
+)
+
+// ---------- 持久化校验 ----------
+const pers = await import('../src/store/persistence.js')
+assert.equal(pers.validateMap({ version: 1, roads: [], regions: [], rails: [], pois: [] }), true, '合法存档')
+assert.equal(pers.validateMap({ version: 1, roads: [] }), false, '缺字段存档非法')
+assert.equal(pers.validateMap(null), false, 'null 存档非法')
 
 console.log('smoke: ALL PASS')

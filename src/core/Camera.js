@@ -8,10 +8,10 @@
  * 纯逻辑类，不依赖 DOM。任何状态变更会通知订阅者（网格、渲染器、状态栏等）。
  */
 
-export const BASE_SCALE = 20 // px/km，初始缩放 = 100%
-export const MIN_SCALE = 0.2 // 最小缩放（px/km，约 1%）
+export const BASE_SCALE = 50 // px/km，初始缩放 = 100%（默认视图：1km 网格 = 50px）
+export const MIN_SCALE = 0.2 // 最小缩放（px/km，约 0.4%）
 export const MAX_ZOOM_X = 5000 // 最大放大倍数（相对 100%）
-export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 100000 px/km，即 5000x
+export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 250000 px/km，即 5000x
 
 export class Camera {
   constructor({ offsetX = 0, offsetY = 0, scale = BASE_SCALE } = {}) {

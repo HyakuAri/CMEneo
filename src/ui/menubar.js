@@ -1,62 +1,106 @@
 /**
- * 顶部菜单栏
+ * 顶部菜单栏（下拉菜单）
  *
- * 菜单项当前为占位（点击后在状态栏提示“开发中”），
- * 后续步骤逐项接入真实行为：
- *   文件 → 新建/打开/保存/导出（第 12、16 步）
- *   编辑 → 撤销/重做（第 13 步）
- *   视图 → 缩放/重置视图（第 2 步）
- *   帮助 → 快捷键列表（第 15 步）
+ * 文件：新建 / 打开 / 保存（已实现，快捷键 Ctrl+N/O/S）
+ * 编辑：撤销/重做（第 13 步）
+ * 视图：重置视图（已实现）
+ * 帮助：快捷键列表（第 15 步）
+ *
+ * 其余菜单项点击后仅在状态栏提示，占位行为。
  */
+
 import { updateStatus } from './statusbar.js'
 
-const MENUS = [
-  {
-    label: '文件',
-    items: [
-      { label: '新建', hint: '新建地图' },
-      { label: '打开…', hint: '加载存档' },
-      { label: '保存', hint: '保存存档' },
-      { label: '导出 PNG / SVG', hint: '导出图片或矢量图' },
-    ],
-  },
-  {
-    label: '编辑',
-    items: [
-      { label: '撤销', hint: 'Ctrl+Z' },
-      { label: '重做', hint: 'Ctrl+Y' },
-    ],
-  },
-  {
-    label: '视图',
-    items: [
-      { label: '放大 / 缩小', hint: '缩放视图' },
-      { label: '重置视图', hint: '回到初始视图' },
-    ],
-  },
-  {
-    label: '帮助',
-    items: [{ label: '快捷键列表', hint: '查看快捷键' }],
-  },
-]
-
-export function initMenuBar() {
+export function initMenuBar({ onNew, onOpen, onSave, onResetView } = {}) {
   const bar = document.querySelector('#menu-bar')
   if (!bar) return
 
-  bar.innerHTML = MENUS.map(
-    (menu) =>
-      `<button class="menu-item" data-menu="${menu.label}" title="${menu.label}">` +
-      `${menu.label}<span class="menu-caret">▾</span></button>`
-  ).join('')
+  const menus = [
+    {
+      label: '文件',
+      items: [
+        { id: 'new', label: '新建', hint: 'Ctrl+N' },
+        { id: 'open', label: '打开…', hint: 'Ctrl+O' },
+        { id: 'save', label: '保存', hint: 'Ctrl+S' },
+      ],
+    },
+    {
+      label: '编辑',
+      items: [
+        { id: 'undo', label: '撤销', hint: 'Ctrl+Z（第 13 步）' },
+        { id: 'redo', label: '重做', hint: 'Ctrl+Y（第 13 步）' },
+      ],
+    },
+    {
+      label: '视图',
+      items: [{ id: 'reset-view', label: '重置视图', hint: '恢复 100%' }],
+    },
+    {
+      label: '帮助',
+      items: [{ id: 'shortcuts', label: '快捷键列表', hint: '第 15 步' }],
+    },
+  ]
+
+  const ACTIONS = {
+    new: onNew,
+    open: onOpen,
+    save: onSave,
+    'reset-view': onResetView,
+  }
+
+  bar.innerHTML = menus
+    .map(
+      (m) =>
+        `<button class="menu-item" data-menu="${m.label}">${m.label}<span class="menu-caret">▾</span></button>`
+    )
+    .join('')
+
+  let dropdown = null
+
+  function closeDropdown() {
+    if (dropdown) {
+      dropdown.remove()
+      dropdown = null
+    }
+  }
 
   bar.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-menu]')
     if (!btn) return
-    const menu = MENUS.find((m) => m.label === btn.dataset.menu)
-    if (!menu) return
-    // 占位：下拉菜单在第 15 步实现，当前先提示首个菜单项意图
-    const first = menu.items[0]
-    updateStatus({ message: `「${menu.label}」${first.label} · 功能开发中` })
+    e.stopPropagation()
+    closeDropdown()
+    const menu = menus.find((m) => m.label === btn.dataset.menu)
+
+    dropdown = document.createElement('div')
+    dropdown.className = 'menu-dropdown'
+    dropdown.innerHTML = menu.items
+      .map(
+        (it) =>
+          `<button type="button" class="menu-dropdown-item" data-item="${it.id}">` +
+          `<span>${it.label}</span><span class="menu-dropdown-hint">${it.hint}</span></button>`
+      )
+      .join('')
+
+    // 定位到菜单按钮正下方
+    const rect = btn.getBoundingClientRect()
+    dropdown.style.left = rect.left + 'px'
+    dropdown.style.top = rect.bottom + 2 + 'px'
+    document.body.appendChild(dropdown)
+
+    dropdown.addEventListener('click', (ev) => {
+      const item = ev.target.closest('[data-item]')
+      if (!item) return
+      const action = ACTIONS[item.dataset.item]
+      if (action) action()
+      else updateStatus({ message: `「${menu.label}」功能开发中` })
+      closeDropdown()
+    })
+  })
+
+  // 点击菜单栏与下拉以外区域关闭下拉
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.menu-dropdown') && !e.target.closest('.menu-item')) {
+      closeDropdown()
+    }
   })
 }

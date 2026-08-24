@@ -155,6 +155,39 @@ button:disabled {
   color: var(--text-secondary);
 }
 
+/* 菜单下拉 */
+.menu-dropdown {
+  position: fixed;
+  z-index: 100;
+  min-width: 160px;
+  padding: 4px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.menu-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 5px 10px;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.menu-dropdown-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.menu-dropdown-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 /* 左侧工具栏 */
 .tool-bar {
   display: flex;
@@ -287,6 +320,24 @@ button:disabled {
   font-size: 12px;
   padding: 12px 0;
   text-align: center;
+}
+
+/* 属性列表 */
+.prop-list {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  row-gap: 6px;
+  font-size: 12px;
+}
+
+.prop-list dt {
+  color: var(--text-secondary);
+}
+
+.prop-list dd {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  word-break: break-all;
 }
 
 /* 底部状态栏 */

@@ -40,6 +40,11 @@ export class MapStore {
     this._emit()
   }
 
+  /** 新建空白地图 */
+  newMap() {
+    this.setMap(createEmptyMap())
+  }
+
   // ---- roads ----
   addRoad(opts = {}) {
     const road = createRoad({ id: opts.id ?? this.nextId('road'), ...opts })

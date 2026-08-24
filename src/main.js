@@ -1,14 +1,26 @@
 /**
- * 应用入口（第 2 步）：装配核心渲染引擎
- *   相机（Camera）+ 分级网格（GridRenderer）+ fabric 画布（Renderer）
- *   + 平移缩放交互（CameraControls）+ 缩放控件
- * 后续步骤将在此挂载数据模型（models）、状态管理（store）与绘图工具（tools）。
+ * 应用入口（第 4 步调整：编辑优先于完整渲染）
+ *
+ * 装配：相机/网格/fabric 画布 + 道路单线渲染层
+ *      + 钢笔/选择工具 + 状态容器 + JSON 持久化 + 菜单/缩放控件
+ * 完整双层轮廓渲染引擎在编辑闭环跑通后实施。
  */
 import './style.css'
 import { Camera, BASE_SCALE } from './core/Camera.js'
 import { GridRenderer } from './core/GridRenderer.js'
 import { Renderer } from './core/Renderer.js'
 import { CameraControls } from './core/CameraControls.js'
+import { RoadLayer } from './core/RoadLayer.js'
+import { PenTool } from './tools/PenTool.js'
+import { SelectTool } from './tools/SelectTool.js'
+import { MapStore } from './store/mapStore.js'
+import {
+  loadDraft,
+  saveDraft,
+  clearDraft,
+  downloadMap,
+  openMapFile,
+} from './store/persistence.js'
 import { initMenuBar } from './ui/menubar.js'
 import {
   initToolbar,
@@ -18,10 +30,12 @@ import {
 } from './ui/toolbar.js'
 import { initStatusBar, updateStatus } from './ui/statusbar.js'
 import { initZoomControl } from './ui/zoom-control.js'
+import { initPropertyPanel } from './ui/propertyPanel.js'
 
 initMenuBar()
 initToolbar()
 initStatusBar()
+const propertyPanel = initPropertyPanel()
 
 // ---- 画布与相机 ----
 const container = document.querySelector('#canvas-container')
@@ -40,6 +54,49 @@ function coordDecimals(scale) {
   return Math.min(6, Math.max(3, Math.ceil(Math.log10(scale))))
 }
 
+// ---- 数据与渲染桥 ----
+const store = new MapStore()
+const roadLayer = new RoadLayer(renderer, camera)
+
+const draft = loadDraft()
+if (draft) {
+  store.setMap(draft)
+  updateStatus({ message: '已载入本地草稿' })
+}
+
+// store 变更 -> 渲染重建 + 草稿自动保存（防抖）
+let saveTimer = null
+store.subscribe((map) => {
+  roadLayer.sync(map.roads)
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => saveDraft(map), 500)
+})
+
+// ---- 工具 ----
+const selectTool = new SelectTool({
+  container,
+  camera,
+  store,
+  roadLayer,
+  onSelect: (road) => (road ? propertyPanel.showRoad(road) : propertyPanel.showNothing()),
+})
+const penTool = new PenTool({
+  container,
+  camera,
+  store,
+  roadLayer,
+  renderer,
+  selectTool,
+})
+
+onToolChange((id) => {
+  if (id !== 'pen') penTool.cancel()
+  applyToolCursor()
+})
+onToggleChange((id, on) => {
+  if (id === 'grid') grid.setVisible(on)
+})
+
 // ---- 尺寸自适应 ----
 function resize() {
   const w = container.clientWidth
@@ -50,16 +107,13 @@ function resize() {
 const ro = new ResizeObserver(resize)
 ro.observe(container)
 resize()
-
-// 初始视图：世界原点置于画布中心（触发网格与画布同步）
 camera.reset(container.clientWidth / 2, container.clientHeight / 2)
 
-// ---- 状态栏与缩放控件联动 ----
+// ---- 缩放控件与状态栏联动 ----
 const zoomControl = initZoomControl(container, {
   onZoomIn: () => zoomAtCenter(1.25),
   onZoomOut: () => zoomAtCenter(1 / 1.25),
-  onReset: () =>
-    camera.reset(container.clientWidth / 2, container.clientHeight / 2),
+  onReset: () => camera.reset(container.clientWidth / 2, container.clientHeight / 2),
 })
 
 function zoomAtCenter(factor) {
@@ -76,15 +130,73 @@ function syncStatus(cam) {
 camera.subscribe(syncStatus)
 syncStatus(camera)
 
-// ---- 工具切换：光标样式 + 状态栏 ----
+// ---- 工具光标 ----
 function applyToolCursor() {
   container.style.cursor = getActiveTool() === 'hand' ? 'grab' : 'default'
   updateStatus({ tool: getActiveTool() })
 }
-onToolChange(applyToolCursor)
 applyToolCursor()
 
-// ---- 开关联动：网格显隐 ----
-onToggleChange((id, on) => {
-  if (id === 'grid') grid.setVisible(on)
+// ---- 文件操作 ----
+const fileInput = document.createElement('input')
+fileInput.type = 'file'
+fileInput.accept = '.json,application/json'
+fileInput.style.display = 'none'
+document.body.appendChild(fileInput)
+
+function onNew() {
+  store.newMap()
+  clearDraft()
+  selectTool.select(null)
+  updateStatus({ message: '已新建空白地图' })
+}
+
+function onOpen() {
+  fileInput.value = ''
+  fileInput.click()
+}
+
+function onSave() {
+  downloadMap(store.getMap())
+  updateStatus({ message: '已保存存档' })
+}
+
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files && fileInput.files[0]
+  if (!file) return
+  openMapFile(
+    file,
+    (map) => {
+      store.setMap(map)
+      selectTool.select(null)
+      updateStatus({ message: `已载入存档 ${file.name}` })
+    },
+    (err) => updateStatus({ message: `载入失败：${err.message}` })
+  )
+})
+
+initMenuBar({
+  onNew,
+  onOpen,
+  onSave,
+  onResetView: () => camera.reset(container.clientWidth / 2, container.clientHeight / 2),
+})
+
+// ---- 快捷键 ----
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey
+  const key = e.key.toLowerCase()
+  if (mod && key === 's') {
+    e.preventDefault()
+    onSave()
+  } else if (mod && key === 'o') {
+    e.preventDefault()
+    onOpen()
+  } else if (mod && key === 'n') {
+    e.preventDefault()
+    onNew()
+  } else if ((e.key === 'Delete' || e.key === 'Backspace') && getActiveTool() === 'select') {
+    e.preventDefault()
+    selectTool.deleteSelected()
+  }
 })
