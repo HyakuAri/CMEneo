@@ -426,6 +426,8 @@ export class PenTool {
     if (!this.draft) return
     const pts = [...this.draft.points]
     const z = this.draft.z ?? 0
+    // 绘制 Z 写入每个节点（z 按节点计算）与道路级 z
+    for (let i = 0; i < nodeCount(pts); i++) pts[i * STRIDE + 2] = z
     this._cleanup()
     if (nodeCount(pts) >= 2) {
       const road = this.store.addRoad({ preset: 'secondary', points: pts, z, closed })

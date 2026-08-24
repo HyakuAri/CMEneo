@@ -112,9 +112,29 @@ export function applyIntersections(roads) {
   }
   const merged = dedupe(candidates)
   if (!merged.length) return false
+
+  // 按道路分组应用：每条路各自按「段倒序、参数倒序」分裂，
+  // 同段多次分裂时对后续参数按已分裂参数缩放（t' = t / tPrev），
+  // 避免过期索引/参数导致节点插到错误位置（此前同段多交点会错误连线）。
+  const byRoad = new Map()
   for (const c of merged) {
-    c.roadA.points = splitRoadAt(c.roadA.points, c.segA, c.tA, c.x, c.y, c.roadA.closed)
-    c.roadB.points = splitRoadAt(c.roadB.points, c.segB, c.tB, c.x, c.y, c.roadB.closed)
+    for (const [road, seg, t] of [
+      [c.roadA, c.segA, c.tA],
+      [c.roadB, c.segB, c.tB],
+    ]) {
+      if (!byRoad.has(road.id)) byRoad.set(road.id, { road, inserts: [] })
+      byRoad.get(road.id).inserts.push({ seg, t, x: c.x, y: c.y })
+    }
+  }
+  for (const { road, inserts } of byRoad.values()) {
+    inserts.sort((a, b) => b.seg - a.seg || b.t - a.t)
+    let last = null
+    for (const ins of inserts) {
+      let t = ins.t
+      if (last && last.seg === ins.seg) t = ins.t / last.t // 同段第二次分裂：左段参数缩放
+      road.points = splitRoadAt(road.points, ins.seg, t, ins.x, ins.y, road.closed)
+      last = { seg: ins.seg, t: ins.t }
+    }
   }
   return true
 }

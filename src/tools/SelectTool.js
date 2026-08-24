@@ -373,8 +373,13 @@ export class SelectTool {
         }
       }
     }
-    this.roadLayer.updateRoad(road)
-    this._rebuildMarkers()
+    // 渲染异常不应中断拖拽（数据仍在推进，松开时提交）
+    try {
+      this.roadLayer.updateRoad(road)
+      this._rebuildMarkers()
+    } catch (err) {
+      console.error('拖拽渲染失败（数据不受影响）', err)
+    }
   }
 
   /** 平移单个节点及其双手柄 */

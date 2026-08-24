@@ -218,11 +218,14 @@ store.subscribe(() => events++)
 const road = store.addRoad({ preset: 'branch', points: [0, 0, 0, 5, 5, 0] })
 assert.ok(road.id.startsWith('road_'), '自动 id')
 assert.equal(store.getRoad(road.id).preset, 'branch', 'getRoad')
+const zRoad = store.addRoad({ preset: 'branch', points: [0, 0, 0, 5, 5, 0], z: 7, closed: false })
+assert.equal(zRoad.z, 7, 'addRoad 保存 z')
+assert.equal(nodes.getNode(zRoad.points, 0).z, 0, '节点 z 初始 0（钢笔完成时写入）')
 store.updateRoad(road.id, { z: 2 })
 assert.equal(store.getRoad(road.id).z, 2, 'updateRoad')
 assert.ok(store.removeRoad(road.id), 'removeRoad')
 assert.equal(store.getRoad(road.id), undefined, 'remove 后不存在')
-assert.equal(events, 3, '变更事件触发（增/改/删各一次）')
+assert.equal(events, 4, '变更事件触发（增/增/改/删各一次）')
 
 // ---------- 几何工具 ----------
 const geo = await import('../src/utils/geometry.js')
@@ -315,6 +318,40 @@ assert.equal(ri.applyIntersections(roads2), false, '再次检测无变化')
 const rC = createRoad({ id: 'c', z: 1, points: [0, -5, 0, 0, 5, 0] })
 assert.equal(ri.applyIntersections([rA, rC]), false, 'z 不一致不设路口')
 assert.equal(ri.isSharedIntersection(roads2, 'a', 1), true, '共享路口判定')
+
+// ---------- 同段多交点（错误连线回归） ----------
+const mA = createRoad({ id: 'mA', z: 0, points: [-1, 0.3, 0, 1, 0.3, 0] })
+const mB = createRoad({
+  id: 'mB',
+  z: 0,
+  points: [0, -0.5, 0, 0, -0.5, 0.2, 1, 1, -0.5, 0, 0.8, 1, 1, -0.5],
+})
+const roads3 = [mA, mB]
+assert.equal(ri.applyIntersections(roads3), true, '同段多交点检测')
+assert.equal(nodes.nodeCount(mA.points), 4, 'A 插入两个交点')
+const aMids = nodes
+  .nodeList(mA.points)
+  .filter((n) => Math.abs(n.y - 0.3) < 0.001 && Math.abs(n.x) < 0.99) // 排除端点
+assert.equal(aMids.length, 2, '两个交点在 A 线上')
+// 采样 B 求 y=0.3 的真实交点 x
+const b0 = { x: 0, y: -0.5 }
+const b1 = { x: 0.2, y: 1 }
+const b2 = { x: 0.8, y: 1 }
+const b3 = { x: 1, y: -0.5 }
+const crossings = []
+let prevP = geo.cubicPoint(b0, b1, b2, b3, 0)
+for (let i = 1; i <= 2000; i++) {
+  const p = geo.cubicPoint(b0, b1, b2, b3, i / 2000)
+  if ((prevP.y - 0.3) * (p.y - 0.3) < 0) {
+    const t = (0.3 - prevP.y) / (p.y - prevP.y)
+    crossings.push(prevP.x + t * (p.x - prevP.x))
+  }
+  prevP = p
+}
+assert.equal(crossings.length, 2, 'B 与 y=0.3 有两次交叉')
+for (const cx of crossings) {
+  assert.ok(aMids.some((n) => Math.abs(n.x - cx) < 0.01), `交点 x≈${cx.toFixed(4)} 落在 A 插入节点上`)
+}
 
 // ---------- 节点工具 ----------
 assert.equal(nodes.nodeCount(nodes.removeVertex(roadPts, 1).points), 2, 'removeVertex 中间节点')
