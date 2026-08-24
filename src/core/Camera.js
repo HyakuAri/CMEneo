@@ -1,9 +1,13 @@
 /**
  * Camera：世界坐标（单位 km）与屏幕坐标（CSS 像素）的映射
  *
- * 约定：1 世界单位 = 1km；初始缩放 BASE_SCALE = 20 px/km 视为 100%。
- * 变换公式：screen = world * scale + offset
- *   offsetX/offsetY 为世界原点在屏幕上的位置（px）
+ * 约定：1 世界单位 = 1km；初始缩放 BASE_SCALE = 50 px/km 视为 100%。
+ * 变换公式：screen = (world - base) * scale + offset
+ *   baseX/baseY 为渲染基准点（世界坐标）；offsetX/offsetY 为 base 在屏幕上的位置（px）
+ *
+ * 基准点机制：渲染中间值 = (world - base) * scale。base 跟随视口中心平移，
+ * 保证中间值保持在百万像素量级，避免 canvas GPU 浮点精度（约 2^24）在大坐标
+ * 高缩放下失真（线条抖动、变形）。对用户透明，不改变世界坐标语义。
  *
  * 纯逻辑类，不依赖 DOM。任何状态变更会通知订阅者（网格、渲染器、状态栏等）。
  */
@@ -14,7 +18,15 @@ export const MAX_ZOOM_X = 5000 // 最大放大倍数（相对 100%）
 export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 250000 px/km，即 5000x
 
 export class Camera {
-  constructor({ offsetX = 0, offsetY = 0, scale = BASE_SCALE } = {}) {
+  constructor({
+    offsetX = 0,
+    offsetY = 0,
+    scale = BASE_SCALE,
+    baseX = 0,
+    baseY = 0,
+  } = {}) {
+    this.baseX = baseX
+    this.baseY = baseY
     this.offsetX = offsetX
     this.offsetY = offsetY
     this._scale = scale
@@ -37,15 +49,15 @@ export class Camera {
 
   worldToScreen(x, y) {
     return {
-      x: x * this._scale + this.offsetX,
-      y: y * this._scale + this.offsetY,
+      x: (x - this.baseX) * this._scale + this.offsetX,
+      y: (y - this.baseY) * this._scale + this.offsetY,
     }
   }
 
   screenToWorld(sx, sy) {
     return {
-      x: (sx - this.offsetX) / this._scale,
-      y: (sy - this.offsetY) / this._scale,
+      x: (sx - this.offsetX) / this._scale + this.baseX,
+      y: (sy - this.offsetY) / this._scale + this.baseY,
     }
   }
 
@@ -69,8 +81,8 @@ export class Camera {
     if (next === this._scale) return
     if (anchor) {
       const w = this.screenToWorld(anchor.x, anchor.y)
-      this.offsetX = anchor.x - w.x * next
-      this.offsetY = anchor.y - w.y * next
+      this.offsetX = anchor.x - (w.x - this.baseX) * next
+      this.offsetY = anchor.y - (w.y - this.baseY) * next
     }
     this._scale = next
     this._notify()
@@ -81,11 +93,28 @@ export class Camera {
     this.setScale(this._scale * factor, anchor)
   }
 
-  /** 重置视图：恢复初始缩放，并把世界原点置于屏幕 (centerX, centerY) */
+  /** 重置视图：恢复初始缩放与基准点，并把世界原点置于屏幕 (centerX, centerY) */
   reset(centerX, centerY) {
+    this.baseX = 0
+    this.baseY = 0
     this._scale = BASE_SCALE
     this.offsetX = centerX
     this.offsetY = centerY
+    this._notify()
+  }
+
+  /**
+   * 平移基准点（保持屏幕内容不动）。
+   * 用于在大坐标高缩放下把渲染中间值拉回小量级，消除浮点失真。
+   */
+  rebaseTo(newBaseX, newBaseY) {
+    const dx = newBaseX - this.baseX
+    const dy = newBaseY - this.baseY
+    if (dx === 0 && dy === 0) return
+    this.offsetX += dx * this._scale
+    this.offsetY += dy * this._scale
+    this.baseX = newBaseX
+    this.baseY = newBaseY
     this._notify()
   }
 

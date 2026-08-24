@@ -48,12 +48,32 @@ export class Renderer {
     this.syncViewport()
   }
 
-  /** 相机 -> fabric viewportTransform：世界坐标整体缩放平移 */
+  /** 相机 -> fabric viewportTransform：世界坐标整体缩放平移（相对基准点） */
   syncViewport() {
     const { scale, offsetX, offsetY } = this.camera
     this.canvas.setViewportTransform([scale, 0, 0, scale, offsetX, offsetY])
     this.applyCulling()
     this.canvas.requestRenderAll()
+    this._maybeRebase()
+  }
+
+  /**
+   * 视口中心距基准点超过 2 个视口宽度时平移基准点，
+   * 把渲染中间值 (world - base) * scale 限制在小量级，避免 GPU 浮点失真。
+   */
+  _maybeRebase() {
+    const cam = this.camera
+    const vb = cam.viewportWorldBounds(this.width, this.height)
+    const cx = (vb.minX + vb.maxX) / 2
+    const cy = (vb.minY + vb.maxY) / 2
+    const rangeX = vb.maxX - vb.minX
+    const rangeY = vb.maxY - vb.minY
+    if (
+      Math.abs(cx - cam.baseX) > rangeX * 2 ||
+      Math.abs(cy - cam.baseY) > rangeY * 2
+    ) {
+      cam.rebaseTo(cx, cy)
+    }
   }
 
   /** 注册对象（worldBounds 为其世界包围盒，用于裁剪） */

@@ -42,6 +42,26 @@ unsub()
 c2.panBy(10, 0)
 assert.equal(notified, 1, 'unsubscribe works')
 
+// ---------- 基准点（rebase）机制 ----------
+const cb = new Camera({ offsetX: 700, offsetY: 500, scale: 20 })
+const before1 = cb.worldToScreen(10, -5)
+cb.rebaseTo(10, -5)
+const after1 = cb.worldToScreen(10, -5)
+assert.ok(
+  Math.abs(before1.x - after1.x) < 1e-9 && Math.abs(before1.y - after1.y) < 1e-9,
+  'rebase 保持屏幕位置不变'
+)
+assert.equal(cb.baseX, 10, 'rebase 更新基准点')
+const w2b = cb.screenToWorld(before1.x, before1.y)
+assert.ok(Math.abs(w2b.x - 10) < 1e-9 && Math.abs(w2b.y + 5) < 1e-9, 'rebase 后往返一致')
+assert.ok(Math.abs((10 - cb.baseX) * cb.scale) < 1e-9, 'rebase 后渲染中间值接近 0')
+// 带基准点的锚点缩放不变性
+const anchor2 = { x: 300, y: 400 }
+const bw = cb.screenToWorld(anchor2.x, anchor2.y)
+cb.zoomBy(2, anchor2)
+const aw = cb.screenToWorld(anchor2.x, anchor2.y)
+assert.ok(Math.abs(bw.x - aw.x) < 1e-9 && Math.abs(bw.y - aw.y) < 1e-9, '带基准点缩放锚点固定')
+
 // ---------- GridRenderer（DOM 桩） ----------
 const strokes = []
 const ctxStub = {
@@ -138,6 +158,15 @@ assert.deepEqual(
   'stride5 迁移：出向保留旧手柄'
 )
 assert.equal(nodes.normalizePoints('bad').length, 0, '非法输入返回空')
+
+// ---------- 节点删除语义 ----------
+const del = nodes.deleteNode
+const roadPts = [0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 10, 0, 10, 0, 20, 5, 0, 20, 5, 20, 5]
+assert.equal(del(roadPts, 1).action, 'remove', '中间节点删除整条')
+assert.equal(del(roadPts, 0).action, 'shorten', '端点删除缩短')
+assert.equal(nodes.nodeCount(del(roadPts, 0).points), 2, '缩短后节点数')
+assert.equal(del([0, 0, 0, 0, 0, 0, 0, 5, 5, 0, 5, 5, 5, 5], 0).action, 'remove', '剩余不足 2 节点删整条')
+assert.equal(del(roadPts, 9).action, 'none', '越界索引')
 
 const { createEmptyMap, createRoad } = await import('../src/models/mapData.js')
 const m = createEmptyMap()

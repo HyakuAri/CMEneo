@@ -107,6 +107,23 @@ export function hasIncoming(node) {
 }
 
 /**
+ * 删除节点：
+ *   端点 -> 缩短（返回新数组）；中间节点或剩余不足 2 节点 -> 整条删除。
+ * 返回 { action: 'none' | 'shorten' | 'remove', points? }
+ */
+export function deleteNode(points, index) {
+  const n = nodeCount(points)
+  if (index < 0 || index >= n) return { action: 'none' }
+  if (n <= 2) return { action: 'remove' }
+  if (index === 0 || index === n - 1) {
+    const out = points.slice()
+    out.splice(index * STRIDE, STRIDE)
+    return { action: 'shorten', points: out }
+  }
+  return { action: 'remove' }
+}
+
+/**
  * 归一化节点数组：
  *   stride 7 -> 逐值归整到 1mm；
  *   stride 5 旧数据（x,y,z,hx,hy 单出向手柄）-> 入向=自身坐标，出向=旧手柄；

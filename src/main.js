@@ -78,7 +78,9 @@ const selectTool = new SelectTool({
   camera,
   store,
   roadLayer,
-  onSelect: (road) => (road ? propertyPanel.showRoad(road) : propertyPanel.showNothing()),
+  renderer,
+  onSelect: (road, nodeInfo) =>
+    road ? propertyPanel.showRoad(road, nodeInfo) : propertyPanel.showNothing(),
 })
 const penTool = new PenTool({
   container,

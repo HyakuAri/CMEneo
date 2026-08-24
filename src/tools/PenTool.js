@@ -5,7 +5,8 @@
  *   单击          添加角点（corner），两侧段均为直线，拐点锐角
  *   点击并拖动     该点成为平滑点：拖动位置为出向手柄，镜像生成入向手柄，
  *                 两端同时出现手柄（PS 默认行为），上一段随之弯曲
- *   移动（未按下） 灰色橡皮筋预览（实时）
+ *   移动（未按下） 灰色橡皮筋预览（始终为直线：只有拉动才是曲线）
+ *   右键节点       删除草稿中该节点（未确认线段支持删点）
  *   Enter / 双击  完成绘制（至少 2 个节点）
  *   Esc           取消当前绘制
  *   Backspace     删除上一个节点
@@ -13,6 +14,7 @@
  * 节点数据为 stride 7 扁平数组（x,y,z,ix,iy,ox,oy）。
  * 预览对象（线条/节点圆点/手柄标记/连接线）直接挂在 fabric 画布上，均为灰色；
  * 预览线在路径变化时重建 fabric.Path 对象（fabric 的 set('path') 不重解析几何）。
+ * 预览坐标相对相机基准点（world - base），rebase 时整体重建。
  */
 
 import { Path as FabricPath, Circle } from 'fabric'
@@ -29,6 +31,7 @@ import { updateStatus } from '../ui/statusbar.js'
 const PREVIEW_STROKE_PX = 3 // 预览线宽（屏幕像素）
 const DOT_RADIUS_PX = 3.5 // 节点圆点半径
 const HANDLE_RADIUS_PX = 3 // 手柄标记半径
+const NODE_HIT_PX = 12 // 右键删点命中半径
 const PREVIEW_COLOR = '#9aa0a6' // 预览灰（线条/节点/入向手柄）
 const HANDLE_COLOR = '#6b7280' // 出向手柄标记灰
 const CONNECTOR_COLOR = 'rgba(107, 114, 128, 0.55)' // 手柄连接线
@@ -52,10 +55,18 @@ export class PenTool {
     this.handleMarkers = [] // 拖拽中的两个手柄标记
     this.connectors = null // 拖拽中的手柄连接线
     this._lastPath = null // 预览线去重
+    this._baseX = camera.baseX
+    this._baseY = camera.baseY
 
-    // 缩放时预览线宽/圆点/手柄/连接线保持屏幕恒定
+    // 缩放时预览线宽/圆点/手柄/连接线保持屏幕恒定；rebase 时整体重建
     camera.subscribe(() => {
       if (!this.draft) return
+      if (this._baseX !== camera.baseX || this._baseY !== camera.baseY) {
+        this._baseX = camera.baseX
+        this._baseY = camera.baseY
+        this._rebuild()
+        return
+      }
       if (this.previewLine) {
         this.previewLine.set('strokeWidth', PREVIEW_STROKE_PX / camera.scale)
       }
@@ -78,6 +89,10 @@ export class PenTool {
 
   _bind() {
     this.container.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) {
+        this._deleteNodeAt(e)
+        return
+      }
       if (!this.active || e.button !== 0) return
       if (!this.draft) this._startDraft()
       const w = this.camera.screenToWorld(this._pointer(e).x, this._pointer(e).y)
@@ -108,6 +123,12 @@ export class PenTool {
       this.pending = null
       this.dragHandle = null
       this._rebuild()
+    })
+
+    this.container.addEventListener('contextmenu', (e) => {
+      if (!this.active || !this.draft) return
+      e.preventDefault()
+      this._deleteNodeAt(e)
     })
 
     this.container.addEventListener('dblclick', (e) => {
@@ -142,6 +163,29 @@ export class PenTool {
     })
   }
 
+  /** 右键删除草稿中命中的节点（移除最近的一个） */
+  _deleteNodeAt(e) {
+    if (!this.draft || nodeCount(this.draft.points) === 0) return
+    const p = this._pointer(e)
+    const pts = nodeList(this.draft.points)
+    let best = -1
+    let bestD = NODE_HIT_PX
+    for (let i = 0; i < pts.length; i++) {
+      const s = this.camera.worldToScreen(pts[i].x, pts[i].y)
+      const d = Math.hypot(p.x - s.x, p.y - s.y)
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    if (best < 0) return
+    this.draft.points.splice(best * STRIDE, STRIDE)
+    this.pending = null
+    this.dragHandle = null
+    this._rebuild()
+    updateStatus({ message: '已删除节点' })
+  }
+
   _startDraft() {
     this.draft = { preset: 'secondary', points: [] }
     this.pending = null
@@ -152,7 +196,7 @@ export class PenTool {
     this.handleMarkers = []
     this.connectors = null
     this._lastPath = null
-    updateStatus({ message: '钢笔绘制中：单击加点，点击拖动出曲线手柄，Enter/双击完成，Esc 取消' })
+    updateStatus({ message: '钢笔绘制中：单击加点，点击拖动出曲线手柄，右键删点，Enter/双击完成，Esc 取消' })
   }
 
   _pointer(e) {
@@ -178,15 +222,17 @@ export class PenTool {
     this._rebuild()
   }
 
-  /** 重建全部预览：节点圆点 + 手柄标记/连接线 + 预览线 */
+  /** 重建全部预览：节点圆点 + 手柄标记/连接线 + 预览线（坐标相对基准点） */
   _rebuild() {
     this._clearOverlays()
     const pts = nodeList(this.draft.points)
+    const bx = this._baseX
+    const by = this._baseY
     const dotR = DOT_RADIUS_PX / this.camera.scale
     for (const n of pts) {
       const dot = new Circle({
-        left: n.x,
-        top: n.y,
+        left: n.x - bx,
+        top: n.y - by,
         radius: dotR,
         fill: PREVIEW_COLOR,
         originX: 'center',
@@ -195,45 +241,27 @@ export class PenTool {
       this.dots.push(dot)
       this.renderer.canvas.add(dot)
     }
-    this._buildHandleMarkers(pts)
+    this._buildHandleMarkers(pts, bx, by)
     this._rebuildPreviewLine()
     this.renderer.canvas.requestRenderAll()
   }
 
   /** 拖拽中的平滑点：出向 + 入向两个手柄标记与连接线 */
-  _buildHandleMarkers(pts) {
+  _buildHandleMarkers(pts, bx, by) {
     if (this.pending === null || !this.dragHandle || !pts.length) return
     const P = pts[this.pending]
     if (!P) return
-    const out = this.dragHandle
-    const inn = { x: 2 * P.x - out.x, y: 2 * P.y - out.y }
+    const out = { x: this.dragHandle.x - bx, y: this.dragHandle.y - by }
+    const inn = { x: 2 * P.x - this.dragHandle.x - bx, y: 2 * P.y - this.dragHandle.y - by }
     const hR = HANDLE_RADIUS_PX / this.camera.scale
     this.handleMarkers.push(
-      new Circle({
-        left: out.x,
-        top: out.y,
-        radius: hR,
-        fill: HANDLE_COLOR,
-        originX: 'center',
-        originY: 'center',
-      }),
-      new Circle({
-        left: inn.x,
-        top: inn.y,
-        radius: hR,
-        fill: PREVIEW_COLOR,
-        originX: 'center',
-        originY: 'center',
-      })
+      new Circle({ left: out.x, top: out.y, radius: hR, fill: HANDLE_COLOR, originX: 'center', originY: 'center' }),
+      new Circle({ left: inn.x, top: inn.y, radius: hR, fill: PREVIEW_COLOR, originX: 'center', originY: 'center' })
     )
     for (const m of this.handleMarkers) this.renderer.canvas.add(m)
     this.connectors = new FabricPath(
-      `M ${P.x} ${P.y} L ${out.x} ${out.y} M ${P.x} ${P.y} L ${inn.x} ${inn.y}`,
-      {
-        stroke: CONNECTOR_COLOR,
-        strokeWidth: 1 / this.camera.scale,
-        fill: '',
-      }
+      `M ${P.x - bx} ${P.y - by} L ${out.x} ${out.y} M ${P.x - bx} ${P.y - by} L ${inn.x} ${inn.y}`,
+      { stroke: CONNECTOR_COLOR, strokeWidth: 1 / this.camera.scale, fill: '' }
     )
     this.renderer.canvas.add(this.connectors)
   }
@@ -255,37 +283,36 @@ export class PenTool {
     this.renderer.canvas.add(this.previewLine)
   }
 
-  /** 组装预览路径（含拖拽段实时镜像与松手后橡皮筋） */
+  /** 组装预览路径（坐标相对基准点；拖拽段实时镜像；橡皮筋恒为直线） */
   _buildPreviewPath() {
     const pts = nodeList(this.draft.points)
     if (!pts.length) return ''
-    let d = `M ${pts[0].x} ${pts[0].y}`
-    const last = pts.length - 1
+    const bx = this._baseX
+    const by = this._baseY
+    const c = (n) => ({ x: n.x - bx, y: n.y - by, ix: n.ix - bx, iy: n.iy - by, ox: n.ox - bx, oy: n.oy - by })
+    const local = pts.map(c)
+    let d = `M ${local[0].x} ${local[0].y}`
+    const last = local.length - 1
     for (let i = 1; i <= last; i++) {
-      const prev = pts[i - 1]
-      const cur = pts[i]
+      const prev = local[i - 1]
+      const cur = local[i]
       let ox = prev.ox
       let oy = prev.oy
       let ix = cur.ix
       let iy = cur.iy
       // 拖拽中的段：终点节点的入向手柄实时镜像
       if (this.pending === i && this.dragHandle) {
-        ix = 2 * cur.x - this.dragHandle.x
-        iy = 2 * cur.y - this.dragHandle.y
+        ix = 2 * cur.x - (this.dragHandle.x - bx)
+        iy = 2 * cur.y - (this.dragHandle.y - by)
       }
       const straight = ox === prev.x && oy === prev.y && ix === cur.x && iy === cur.y
       d += straight
         ? ` L ${cur.x} ${cur.y}`
         : ` C ${ox} ${oy}, ${ix} ${iy}, ${cur.x} ${cur.y}`
     }
-    // 松手后的橡皮筋：最后节点到光标（出向手柄存在则曲线）
+    // 松手后的橡皮筋：始终直线预览（只有拉动才是曲线）
     if (this.pending === null && this.cursor) {
-      const prev = pts[last]
-      if (prev.ox === prev.x && prev.oy === prev.y) {
-        d += ` L ${this.cursor.x} ${this.cursor.y}`
-      } else {
-        d += ` C ${prev.ox} ${prev.oy}, ${this.cursor.x} ${this.cursor.y}, ${this.cursor.x} ${this.cursor.y}`
-      }
+      d += ` L ${this.cursor.x - bx} ${this.cursor.y - by}`
     }
     return d
   }
