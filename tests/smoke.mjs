@@ -286,6 +286,20 @@ const nr = rg.nearestOnRoad(straightPts, 5, 0.5)
 assert.ok(Math.abs(nr.x - 5) < 1e-9 && Math.abs(nr.t - 0.5) < 1e-9, 'nearestOnRoad')
 assert.equal(rg.samePoint({ x: 0, y: 0 }, { x: 0.0004, y: 0 }), true, 'samePoint 共享判定')
 
+// ---------- 闭合道路几何 ----------
+const closedPts = nodes.normalizePoints([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0])
+const closedRoadObj = createRoad({ id: 'cr', z: 0, points: closedPts, closed: true })
+// 闭合段命中：点 (-1, 5) 靠近闭合段（末点 (0,10) -> 首点 (0,0)，即 x=0 竖边）
+const cNear = rg.nearestOnRoad(closedRoadObj.points, -1, 5, true)
+assert.equal(cNear.segIndex, 3, '闭合段可命中')
+assert.ok(Math.abs(cNear.x - 0) < 1e-9 && Math.abs(cNear.y - 5) < 1e-9, '闭合段命中位置')
+// 非闭合时不包含闭合段
+const cNearOpen = rg.nearestOnRoad(closedRoadObj.points, -1, 5, false)
+assert.ok(!cNearOpen || cNearOpen.segIndex !== 3, '非闭合不含闭合段')
+// 闭合段插值（直线）：追加节点
+const splitC = rg.splitRoadAt(closedRoadObj.points, 3, 0.5, 0, 5, true)
+assert.equal(nodes.nodeCount(splitC), 5, '闭合段直线插值追加节点')
+
 // ---------- 相交检测 ----------
 const ri = await import('../src/core/roadIntersections.js')
 const rA = createRoad({ id: 'a', z: 0, points: [-5, 0, 0, 5, 0, 0] })

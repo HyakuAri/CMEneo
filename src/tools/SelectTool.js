@@ -124,6 +124,7 @@ export class SelectTool {
           lastX: hit.wx ?? w.x,
           lastY: hit.wy ?? w.y,
           changed: false,
+          extraRoads: [],
         }
         this.container.setPointerCapture(e.pointerId)
       }
@@ -140,10 +141,12 @@ export class SelectTool {
 
     const endDrag = () => {
       if (!this.drag) return
-      const { road, changed } = this.drag
+      const { road, changed, extraRoads } = this.drag
       this.drag = null
-      if (road && changed) {
-        this.store.updateRoad(road.id, { points: [...road.points] })
+      if (!road || !changed) return
+      this.store.updateRoad(road.id, { points: [...road.points] })
+      for (const r of extraRoads || []) {
+        if (r.id !== road.id) this.store.updateRoad(r.id, { points: [...r.points] })
       }
     }
     this.container.addEventListener('pointerup', endDrag)
@@ -161,7 +164,7 @@ export class SelectTool {
         // 双击非节点线段处：插值新点（贝塞尔细分保形）
         const road = this.store.getRoad(hit.roadId)
         if (!road) return
-        road.points = splitRoadAt(road.points, hit.segIndex, hit.t, hit.x, hit.y)
+        road.points = splitRoadAt(road.points, hit.segIndex, hit.t, hit.x, hit.y, road.closed)
         this.store.updateRoad(hit.roadId, { points: road.points })
       }
     })
@@ -189,16 +192,35 @@ export class SelectTool {
       updateStatus({ message: '已删除节点' })
     }
 
-    // 节点 Z 轴（按节点属性，无平滑过渡）
+    // Z 轴编辑：PageUp/PageDown 调整当前所选元素的 Z
+    // 道路级 -> 道路 z；节点 -> 该节点 z；线段 -> 该段起点节点 z（只改所选线段，不改整条路）
     document.addEventListener('keydown', (e) => {
-      if (getActiveTool() !== 'select' || this.nodeIndex === null) return
+      if (getActiveTool() !== 'select' || !this.selectedId) return
       if (e.key !== 'PageUp' && e.key !== 'PageDown') return
-      e.preventDefault()
       const road = this.store.getRoad(this.selectedId)
       if (!road) return
-      const k = this.nodeIndex * STRIDE
-      road.points[k + 2] = roundCoord(road.points[k + 2] + (e.key === 'PageUp' ? 1 : -1))
-      this.store.updateRoad(this.selectedId, { points: [...road.points] })
+      e.preventDefault()
+      const delta = e.key === 'PageUp' ? 1 : -1
+      let newZ
+      let message
+      if (this.nodeIndex !== null) {
+        const k = this.nodeIndex * STRIDE
+        newZ = roundCoord(road.points[k + 2] + delta)
+        road.points[k + 2] = newZ
+        this.store.updateRoad(this.selectedId, { points: [...road.points] })
+        message = `节点 Z：${newZ}`
+      } else if (this.segmentIndex !== null) {
+        const k = this.segmentIndex * STRIDE
+        newZ = roundCoord(road.points[k + 2] + delta)
+        road.points[k + 2] = newZ
+        this.store.updateRoad(this.selectedId, { points: [...road.points] })
+        message = `线段 Z：${newZ}`
+      } else {
+        newZ = roundCoord((road.z ?? 0) + delta)
+        this.store.updateRoad(this.selectedId, { z: newZ })
+        message = `道路 Z：${newZ}`
+      }
+      updateStatus({ z: newZ, message })
     })
   }
 
@@ -231,7 +253,7 @@ export class SelectTool {
     for (let ri = 0; ri < roads.length; ri++) {
       const road = roads[ri]
       if (nodeCount(road.points) < 2) continue
-      const near = nearestOnRoad(road.points, w.x, w.y)
+      const near = nearestOnRoad(road.points, w.x, w.y, road.closed)
       if (near && near.dist * this.camera.scale <= ROAD_HIT_PX) {
         const rank = road.z * 1e6 + ri // z 优先，后插入者更上层
         if (rank > topRank) {
@@ -319,6 +341,13 @@ export class SelectTool {
       this._translateNode(pts, i + 1, dx, dy)
     } else if (this.drag.type === 'node') {
       this._translateNode(pts, this.drag.index, dx, dy)
+      // 共享路口：默认两条路一起移动；按住 Alt 单独移动（解除相交）
+      if (!alt) {
+        for (const o of this._sharedNodes(road, this.drag.index)) {
+          this._translateNode(o.points, o.index, dx, dy)
+          if (!this.drag.extraRoads.includes(o.road)) this.drag.extraRoads.push(o.road)
+        }
+      }
     } else {
       // 手柄：默认镜像对称，Alt 分离
       const k = this.drag.index * STRIDE
@@ -355,6 +384,23 @@ export class SelectTool {
     pts[k + 6] = roundCoord(pts[k + 6] + dy)
   }
 
+  /** 与其他道路重合（0.5m 内）的共享节点（路口），返回 [{road, index}] */
+  _sharedNodes(road, index) {
+    const n = getNode(road.points, index)
+    if (!n) return []
+    const out = []
+    for (const other of this.store.getMap().roads) {
+      if (other.id === road.id) continue
+      for (let i = 0; i < nodeCount(other.points); i++) {
+        const m = getNode(other.points, i)
+        if (Math.hypot(m.x - n.x, m.y - n.y) < 0.0005) {
+          out.push({ road: other, index: i })
+        }
+      }
+    }
+    return out
+  }
+
   /** 双击节点：角点 <-> 平滑点（转平滑给默认长度手柄，方向朝下一节点） */
   _toggleNodeType(roadId, index) {
     const road = this.store.getRoad(roadId)
@@ -382,7 +428,7 @@ export class SelectTool {
       const segOut = next ? Math.hypot(next.x - x, next.y - y) : 0
       const segIn = prev ? Math.hypot(x - prev.x, y - prev.y) : segOut
       let len = (segOut || segIn) * 0.25
-      const minLen = 5 / this.camera.scale
+      const minLen = 0.025 // 默认手柄下限 25m（世界单位，与缩放无关，避免低倍缩放下手柄过大）
       if (len < minLen) len = minLen
       pts[k + 5] = roundCoord(x + dirX * len)
       pts[k + 6] = roundCoord(y + dirY * len)
@@ -434,9 +480,12 @@ export class SelectTool {
     pts.forEach((n, i) => {
       const cx = n.x - bx
       const cy = n.y - by
-      const selected =
-        i === this.nodeIndex ||
-        (this.segmentIndex !== null && (i === this.segmentIndex || i === this.segmentIndex + 1))
+      const segSel =
+        this.segmentIndex !== null &&
+        (i === this.segmentIndex ||
+          i === this.segmentIndex + 1 ||
+          (road.closed && this.segmentIndex === pts.length - 1 && i === 0))
+      const selected = i === this.nodeIndex || segSel
       if (isCorner(n)) {
         this.markers.push(
           new Rect({

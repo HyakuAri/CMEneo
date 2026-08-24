@@ -116,7 +116,7 @@ export class PenTool {
       if (useSnap && this.snap.t > 0.01 && this.snap.t < 0.99) {
         const target = this.store.getRoad(this.snap.roadId)
         if (target) {
-          target.points = splitRoadAt(target.points, this.snap.segIndex, this.snap.t, this.snap.x, this.snap.y)
+          target.points = splitRoadAt(target.points, this.snap.segIndex, this.snap.t, this.snap.x, this.snap.y, target.closed)
           this.store.updateRoad(target.id, { points: target.points })
         }
       }
@@ -192,7 +192,7 @@ export class PenTool {
     if (!alt) {
       let bestD = Infinity
       for (const road of this.store.getMap().roads) {
-        const near = nearestOnRoad(road.points, this.cursor.x, this.cursor.y)
+        const near = nearestOnRoad(road.points, this.cursor.x, this.cursor.y, road.closed)
         if (near && near.dist * this.camera.scale <= SNAP_PX && near.dist < bestD) {
           bestD = near.dist
           next = { roadId: road.id, segIndex: near.segIndex, t: near.t, x: near.x, y: near.y }

@@ -35,10 +35,10 @@ export function isSharedIntersection(roads, roadId, index) {
   return false
 }
 
-/** 两条路（同 z）的段-段相交 */
-function pairIntersections(pointsA, pointsB) {
-  const infosA = segmentInfos(pointsA)
-  const infosB = segmentInfos(pointsB)
+/** 两条路（同 z）的段-段相交（含闭合段） */
+function pairIntersections(pointsA, pointsB, closedA, closedB) {
+  const infosA = segmentInfos(pointsA, closedA)
+  const infosB = segmentInfos(pointsB, closedB)
   const hits = []
   for (const ia of infosA) {
     const pa = ia.straight ? [ia.aPt, ia.bPt] : sampleSeg(ia, SAMPLES)
@@ -101,7 +101,7 @@ export function applyIntersections(roads) {
       const A = roads[i]
       const B = roads[j]
       if (A.z !== B.z) continue // z 不一致视为立交/上下层，不设路口
-      const hits = pairIntersections(A.points, B.points)
+      const hits = pairIntersections(A.points, B.points, A.closed, B.closed)
       for (const h of hits) {
         if (nearExistingNode(A.points, h.x, h.y) || nearExistingNode(B.points, h.x, h.y)) {
           continue // 已在节点处（共享/端点）
@@ -113,8 +113,8 @@ export function applyIntersections(roads) {
   const merged = dedupe(candidates)
   if (!merged.length) return false
   for (const c of merged) {
-    c.roadA.points = splitRoadAt(c.roadA.points, c.segA, c.tA, c.x, c.y)
-    c.roadB.points = splitRoadAt(c.roadB.points, c.segB, c.tB, c.x, c.y)
+    c.roadA.points = splitRoadAt(c.roadA.points, c.segA, c.tA, c.x, c.y, c.roadA.closed)
+    c.roadB.points = splitRoadAt(c.roadB.points, c.segB, c.tB, c.x, c.y, c.roadB.closed)
   }
   return true
 }

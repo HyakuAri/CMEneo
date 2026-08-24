@@ -32,25 +32,11 @@ import { initStatusBar, updateStatus } from './ui/statusbar.js'
 import { initZoomControl } from './ui/zoom-control.js'
 import { initPropertyPanel } from './ui/propertyPanel.js'
 import { applyIntersections } from './core/roadIntersections.js'
-import { roundCoord } from './models/nodes.js'
 
 initMenuBar()
 initToolbar()
 initStatusBar()
-const propertyPanel = initPropertyPanel({
-  onNodeZChange: (roadId, nodeIndex, z) => {
-    const road = store.getRoad(roadId)
-    if (!road || nodeIndex == null) return
-    const k = nodeIndex * 7
-    road.points[k + 2] = roundCoord(z)
-    store.updateRoad(roadId, { points: [...road.points] })
-    updateStatus({ message: `节点 Z 轴已设为 ${z}` })
-  },
-  onRoadZChange: (roadId, z) => {
-    store.updateRoad(roadId, { z: roundCoord(z) })
-    updateStatus({ message: `道路 Z 轴已设为 ${z}（层级重排）` })
-  },
-})
+const propertyPanel = initPropertyPanel()
 
 // ---- 画布与相机 ----
 const container = document.querySelector('#canvas-container')
@@ -76,14 +62,34 @@ const store = new MapStore()
 const roadLayer = new RoadLayer(renderer, camera)
 
 // ---- 工具 ----
+function zOfSelection(road, nodeInfo) {
+  if (!road) return null
+  if (nodeInfo && nodeInfo.nodeIndex != null) {
+    const k = nodeInfo.nodeIndex * 7
+    return road.points[k + 2]
+  }
+  if (nodeInfo && nodeInfo.segmentIndex != null) {
+    const k = nodeInfo.segmentIndex * 7
+    return road.points[k + 2]
+  }
+  return road.z
+}
+
 const selectTool = new SelectTool({
   container,
   camera,
   store,
   roadLayer,
   renderer,
-  onSelect: (road, nodeInfo) =>
-    road ? propertyPanel.showRoad(road, nodeInfo) : propertyPanel.showNothing(),
+  onSelect: (road, nodeInfo) => {
+    if (road) {
+      propertyPanel.showRoad(road, nodeInfo)
+      updateStatus({ z: zOfSelection(road, nodeInfo) })
+    } else {
+      propertyPanel.showNothing()
+      updateStatus({ z: null })
+    }
+  },
 })
 const penTool = new PenTool({
   container,
@@ -126,6 +132,14 @@ if (draft) {
 
 onToolChange((id) => {
   if (id !== 'pen') penTool.cancel()
+  if (id === 'pen' && camera.scale < BASE_SCALE) {
+    // 钢笔模式回到 100%：始终按最高精度绘制（缩放仅用于浏览）
+    camera.setScale(BASE_SCALE, {
+      x: container.clientWidth / 2,
+      y: container.clientHeight / 2,
+    })
+    updateStatus({ message: '钢笔模式：已回到 100%，绘制始终为最高精度' })
+  }
   applyToolCursor()
 })
 onToggleChange((id, on) => {
@@ -152,6 +166,10 @@ const zoomControl = initZoomControl(container, {
 })
 
 function zoomAtCenter(factor) {
+  if (getActiveTool() === 'pen') {
+    updateStatus({ message: '钢笔模式锁定 100%，缩放仅用于浏览（切换工具可缩放）' })
+    return
+  }
   camera.zoomBy(factor, {
     x: container.clientWidth / 2,
     y: container.clientHeight / 2,

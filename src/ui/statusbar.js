@@ -20,6 +20,7 @@ export function initStatusBar() {
   bar.innerHTML =
     `<span>工具：<b class="status-value" data-field="tool">选择</b></span>` +
     `<span>缩放：<b class="status-value" data-field="zoom">100%</b></span>` +
+    `<span>Z：<b class="status-value" data-field="z">—</b></span>` +
     `<span>坐标：<b class="status-value" data-field="cursor">—</b></span>` +
     `<span class="status-spacer"></span>` +
     `<span data-field="message">就绪</span>`
@@ -27,16 +28,18 @@ export function initStatusBar() {
   els = {
     tool: bar.querySelector('[data-field="tool"]'),
     zoom: bar.querySelector('[data-field="zoom"]'),
+    z: bar.querySelector('[data-field="z"]'),
     cursor: bar.querySelector('[data-field="cursor"]'),
     message: bar.querySelector('[data-field="message"]'),
   }
 }
 
 /** 局部更新：只写入传入的字段 */
-export function updateStatus({ tool, zoom, cursor, message } = {}) {
+export function updateStatus({ tool, zoom, z, cursor, message } = {}) {
   if (!els) return
   if (tool !== undefined) els.tool.textContent = TOOL_LABELS[tool] ?? tool
   if (zoom !== undefined) els.zoom.textContent = `${Math.round(zoom * 100)}%`
+  if (z !== undefined) els.z.textContent = z == null ? '—' : String(z)
   if (cursor !== undefined) {
     // 坐标单位 km，小数位随缩放自适应（1m 精度起步）
     els.cursor.textContent =

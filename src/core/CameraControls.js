@@ -30,6 +30,8 @@ export class CameraControls {
       'wheel',
       (e) => {
         e.preventDefault()
+        // 钢笔模式锁定 100%（最高精度绘制），禁用缩放
+        if (getActiveTool() === 'pen') return
         const p = this._pointer(e)
         // 指数缩放：滚动一格约 ×1.17
         const factor = Math.exp(-e.deltaY * 0.0016)
