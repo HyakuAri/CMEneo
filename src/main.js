@@ -46,10 +46,16 @@ const propertyPanel = initPropertyPanel({
     store.updateRoad(roadId, { points: [...road.points] })
     updateStatus({ message: `节点 Z 轴已设为 ${z}` })
   },
+  onRoadZChange: (roadId, z) => {
+    store.updateRoad(roadId, { z: roundCoord(z) })
+    updateStatus({ message: `道路 Z 轴已设为 ${z}（层级重排）` })
+  },
 })
 
 // ---- 画布与相机 ----
 const container = document.querySelector('#canvas-container')
+// 兜底：吞掉浏览器右键菜单（工具层自行处理右键逻辑）
+container.addEventListener('contextmenu', (e) => e.preventDefault())
 const camera = new Camera()
 const grid = new GridRenderer(container, camera)
 const renderer = new Renderer(container, camera)

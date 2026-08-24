@@ -141,8 +141,9 @@ export class RoadLayer {
 }
 
 /**
- * 节点对象数组（含双手柄） -> SVG path 字符串（直线 L / 三次贝塞尔 C / 闭合 Z）
- * 段两侧手柄都在自身坐标 -> 直线；否则 C 出向, 入向, 终点；closed 时闭合。
+ * 节点对象数组（含双手柄） -> SVG path 字符串（直线 L / 三次贝塞尔 C / 闭合）
+ * 段两侧手柄都在自身坐标 -> 直线；否则 C 出向, 入向, 终点。
+ * closed 时闭合段（末点 -> 首点）同样遵循手柄：任一侧有手柄则输出 C。
  */
 export function ptsToPath(pts, closed = false) {
   let d = `M ${pts[0].x} ${pts[0].y}`
@@ -155,6 +156,15 @@ export function ptsToPath(pts, closed = false) {
       d += ` L ${cur.x} ${cur.y}`
     } else {
       d += ` C ${prev.ox} ${prev.oy}, ${cur.ix} ${cur.iy}, ${cur.x} ${cur.y}`
+    }
+  }
+  if (closed && pts.length >= 2) {
+    const first = pts[0]
+    const last = pts[pts.length - 1]
+    const curved =
+      last.ox !== last.x || last.oy !== last.y || first.ix !== first.x || first.iy !== first.y
+    if (curved) {
+      d += ` C ${last.ox} ${last.oy}, ${first.ix} ${first.iy}, ${first.x} ${first.y}`
     }
   }
   if (closed) d += ' Z'

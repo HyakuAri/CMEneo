@@ -154,12 +154,6 @@ export class PenTool {
       this._rebuild()
     })
 
-    this.container.addEventListener('contextmenu', (e) => {
-      if (!this.active || !this.draft) return
-      e.preventDefault()
-      this._deleteNodeAt(e)
-    })
-
     this.container.addEventListener('dblclick', (e) => {
       if (!this.active || !this.draft) return
       e.preventDefault()

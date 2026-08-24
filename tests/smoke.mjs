@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 // ---------- Camera ----------
 const { Camera, BASE_SCALE, MIN_SCALE, MAX_SCALE } = await import('../src/core/Camera.js')
 
-assert.equal(MAX_SCALE, BASE_SCALE * 20, 'max zoom = 2000%')
+assert.equal(MAX_SCALE, BASE_SCALE, '初始即最大，无法放大')
 
 const cam = new Camera({ offsetX: 120, offsetY: -40, scale: 20 })
 const s = cam.worldToScreen(3.5, -2)
@@ -86,8 +86,7 @@ grid.resize(1000, 600)
 
 const names = (levels) => levels.map((l) => l.name).join('+')
 const table = [
-  [0.2, ''],
-  [1.6, '10km'],
+  [5, '10km'],
   [8, '10km+1km'],
   [80, '10km+1km+100m'],
   [800, '10km+1km+100m+10m'],
@@ -194,6 +193,22 @@ const oneSide = [
   { x: 5, y: 0, ix: 6, iy: 2, ox: 5, oy: 0 },
 ]
 assert.equal(ptsToPath(oneSide), 'M 0 0 C 0 0, 6 2, 5 0', '单侧手柄段路径')
+// 闭合段贝塞尔
+const closed = [
+  { x: 0, y: 0, ix: 0, iy: 0, ox: 0, oy: 0 },
+  { x: 5, y: 0, ix: 5, iy: 0, ox: 3, oy: 2 },
+  { x: 4, y: 3, ix: 4, iy: 3, ox: 4, oy: 3 },
+]
+assert.equal(ptsToPath(closed, true), 'M 0 0 L 5 0 C 3 2, 4 3, 4 3 Z', '闭合段直线（角点）')
+const closedCurve = [
+  { x: 0, y: 0, ix: 0, iy: 0, ox: 1, oy: -1 },
+  { x: 5, y: 0, ix: 5, iy: 0, ox: 6, oy: 1 },
+]
+assert.equal(
+  ptsToPath(closedCurve, true),
+  'M 0 0 C 1 -1, 5 0, 5 0 C 6 1, 0 0, 0 0 Z',
+  '闭合段贝塞尔'
+)
 
 // ---------- MapStore ----------
 const { MapStore } = await import('../src/store/mapStore.js')

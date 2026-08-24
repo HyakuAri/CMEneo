@@ -64,6 +64,11 @@ export class SelectTool {
 
   _bind() {
     this.container.addEventListener('pointerdown', (e) => {
+      // 右键：删除节点（路口共享节点受保护）
+      if (e.button === 2 && getActiveTool() === 'select') {
+        this._deleteNodeAt(e)
+        return
+      }
       if (getActiveTool() !== 'select' || e.button !== 0) return
       const p = this._pointer(e)
       const w = this.camera.screenToWorld(p.x, p.y)
@@ -161,10 +166,8 @@ export class SelectTool {
       }
     })
 
-    // 右键删除节点（路口节点受保护）
-    this.container.addEventListener('contextmenu', (e) => {
-      if (getActiveTool() !== 'select') return
-      e.preventDefault()
+    // 右键删除节点（路口共享节点受保护）
+    this._deleteNodeAt = (e) => {
       const p = this._pointer(e)
       const hit = this._hitTest(p)
       if (!hit || hit.type !== 'node') return
@@ -184,7 +187,7 @@ export class SelectTool {
         if (res.action === 'shorten') this.select(hit.roadId, null, null)
       }
       updateStatus({ message: '已删除节点' })
-    })
+    }
 
     // 节点 Z 轴（按节点属性，无平滑过渡）
     document.addEventListener('keydown', (e) => {

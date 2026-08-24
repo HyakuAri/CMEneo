@@ -27,7 +27,7 @@ export class Renderer {
       selection: false,
       preserveObjectStacking: true,
       skipTargetFind: true,
-      stopContextMenu: true,
+      stopContextMenu: false, // 右键事件需冒泡到容器供工具处理（自行 preventDefault）
       renderOnAddRemove: false,
       enableRetinaScaling: true,
     })
