@@ -1,9 +1,8 @@
 /**
  * Camera：世界坐标（单位 km）与屏幕坐标（CSS 像素）的映射
  *
- * 约定：1 世界单位 = 1km；初始缩放即最大（BASE_SCALE = 1000 px/km = 100%，
- * 显示基准因子 1.0，只能缩小，无法放大——保证渲染始终在最高精度下进行，
- * 消除缩放引起的精度失真）。
+ * 约定：1 世界单位 = 1km；100% = BASE_SCALE = 1000 px/km；
+ * 默认视图 20%（DEFAULT_SCALE = 200 px/km），可放大回 100%、缩小到 0.5%。
  * 变换公式：screen = (world - base) * scale + offset
  *   baseX/baseY 为渲染基准点（世界坐标）；offsetX/offsetY 为 base 在屏幕上的位置（px）
  *
@@ -11,35 +10,50 @@
  *   1. 数据为矢量（fabric.Path），每帧按当前相机变换重绘，不做位图缩放；
  *   2. 渲染中间值 = (world - base) * scale 保持小量级（rebase 跟随视口中心）；
  *   3. 对象几何相对当前基准重建，left/top 恒为 0，不累积大位移；
- *   4. 初始视图即最大缩放，只缩不放，坐标跨度始终在浮点安全范围内。
+ *   4. 全部对象 objectCaching=false，矢量重绘消除缓存位图失真。
  * 对用户透明，不改变世界坐标语义。
  *
  * 纯逻辑类，不依赖 DOM。任何状态变更会通知订阅者（网格、渲染器、状态栏等）。
  */
 
-export const BASE_SCALE = 1000 // px/km，初始缩放 = 100% = 显示基准因子 1.0（此前 2000%）
-export const MIN_SCALE = 5 // 最小缩放（px/km，0.5%）：只能缩小
-export const MAX_ZOOM_X = 1 // 初始即最大，无法继续放大
+export const BASE_SCALE = 1000 // px/km，100% 显示基准（缩放比例按此计算）
+export const DEFAULT_ZOOM = 0.2 // 默认视图 20%（用户确认）
+export const DEFAULT_SCALE = BASE_SCALE * DEFAULT_ZOOM // 200 px/km
+export const MIN_SCALE = 5 // 最小缩放（px/km，0.5%）
+export const MAX_ZOOM_X = 1 // 放大上限 = 100%（BASE_SCALE）
 export const MAX_SCALE = BASE_SCALE * MAX_ZOOM_X // 1000 px/km
 
 export class Camera {
   constructor({
     offsetX = 0,
     offsetY = 0,
-    scale = BASE_SCALE,
+    scale = DEFAULT_SCALE,
     baseX = 0,
     baseY = 0,
+    pixelFactor = 1,
   } = {}) {
     this.baseX = baseX
     this.baseY = baseY
     this.offsetX = offsetX
     this.offsetY = offsetY
     this._scale = scale
+    this._pixelFactor = pixelFactor > 0 ? pixelFactor : 1
     this._listeners = new Set()
   }
 
   get scale() {
     return this._scale
+  }
+
+  /**
+   * 导出像素因子（渲染密度倍率，编辑态恒为 1）：
+   * 渲染器把"屏幕像素语义"的常量（线宽/虚线间距/POI 尺寸/字号）除以 scale 折算成世界单位，
+   * 使 1 屏幕像素 = 1 导出像素。导出倍率放大 scale 后，几何随之放大而像素常量若不乘本因子
+   * 就会相对变细/变小——导出画面比例与编辑界面不一致（"倍率换算无效/内容缩在一起"）。
+   * 故渲染时以 `constant * pixelFactor / scale` 折算：导出像素 = 编辑屏幕像素 × 倍率（WYSIWYG）。
+   */
+  get pixelFactor() {
+    return this._pixelFactor
   }
 
   /** 订阅相机变化，返回取消订阅函数 */
@@ -98,11 +112,11 @@ export class Camera {
     this.setScale(this._scale * factor, anchor)
   }
 
-  /** 重置视图：恢复初始缩放与基准点，并把世界原点置于屏幕 (centerX, centerY) */
+  /** 重置视图：恢复默认缩放（20%）与基准点，并把世界原点置于屏幕 (centerX, centerY) */
   reset(centerX, centerY) {
     this.baseX = 0
     this.baseY = 0
-    this._scale = BASE_SCALE
+    this._scale = DEFAULT_SCALE
     this.offsetX = centerX
     this.offsetY = centerY
     this._notify()
@@ -120,6 +134,31 @@ export class Camera {
     this.offsetY += dy * this._scale
     this.baseX = newBaseX
     this.baseY = newBaseY
+    this._notify()
+  }
+
+  /**
+   * 适配到指定世界包围盒（图层面板"飞入"用）：
+   * 以包围盒中心为视口中心，缩放到能容纳该盒（含边距），并遵守缩放上下限。
+   * @param {{minX,minY,maxX,maxY}} b 世界包围盒
+   * @param {{width:number, height:number, paddingPx?:number}} view 视口尺寸（CSS 像素）
+   */
+  focusBounds(b, view) {
+    if (!b || !view || !(view.width > 0) || !(view.height > 0)) return
+    const padPx = view.paddingPx ?? 80
+    const w = Math.max(1e-9, b.maxX - b.minX)
+    const h = Math.max(1e-9, b.maxY - b.minY)
+    const availW = Math.max(40, view.width - padPx * 2)
+    const availH = Math.max(40, view.height - padPx * 2)
+    const next = this._clamp(Math.min(availW / w, availH / h))
+    const cx = (b.minX + b.maxX) / 2
+    const cy = (b.minY + b.maxY) / 2
+    // 基准点跟随目标中心（避免大坐标下的浮点失真），offset 把中心放到视口中央
+    this.baseX = cx
+    this.baseY = cy
+    this._scale = next
+    this.offsetX = view.width / 2
+    this.offsetY = view.height / 2
     this._notify()
   }
 

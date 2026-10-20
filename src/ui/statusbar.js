@@ -8,6 +8,10 @@
 const TOOL_LABELS = {
   select: '选择',
   pen: '钢笔',
+  region: '区域',
+  rail: '铁路',
+  poi: 'POI',
+  basemap: '底图',
   hand: '抓手',
 }
 

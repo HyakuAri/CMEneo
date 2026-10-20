@@ -8,12 +8,18 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:smoke": "node tests/smoke.mjs"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:smoke": "node tests/smoke.mjs",
+    "test:perf": "node --max-old-space-size=8192 --expose-gc tests/perf/perf.mjs"
   },
   "devDependencies": {
-    "vite": "^8.2.2"
+    "@napi-rs/canvas": "^1.0.8",
+    "vite": "^8.2.2",
+    "vitest": "^4.1.11"
   },
   "dependencies": {
-    "fabric": "^7.4.0"
+    "fabric": "^7.4.0",
+    "polygon-clipping": "^0.15.7"
   }
 }

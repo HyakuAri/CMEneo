@@ -110,6 +110,52 @@ function cubicDeriv2(p0, p1, p2, p3, t) {
   }
 }
 
+/**
+ * 道格拉斯-普克抽稀：返回保留点的下标数组（首尾恒保留）。
+ * pts 为 {x, y} 数组；tol 为容差（世界单位）；少于 3 点原样返回。
+ * 供 LOD 低缩放简化渲染使用（第 14 步）。
+ */
+export function douglasPeucker(pts, tol = 0) {
+  if (!Array.isArray(pts) || pts.length < 3) return pts.map((_, i) => i)
+  const keep = new Array(pts.length).fill(false)
+  keep[0] = true
+  keep[pts.length - 1] = true
+  const simplify = (i0, i1) => {
+    if (i1 <= i0 + 1) return
+    let maxD = -1
+    let maxI = -1
+    const a = pts[i0]
+    const b = pts[i1]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const lenSq = dx * dx + dy * dy
+    for (let i = i0 + 1; i < i1; i++) {
+      const p = pts[i]
+      let d
+      if (lenSq === 0) {
+        d = Math.hypot(p.x - a.x, p.y - a.y)
+      } else {
+        let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq
+        t = Math.max(0, Math.min(1, t))
+        d = Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+      }
+      if (d > maxD) {
+        maxD = d
+        maxI = i
+      }
+    }
+    if (maxD > tol && maxI > 0) {
+      keep[maxI] = true
+      simplify(i0, maxI)
+      simplify(maxI, i1)
+    }
+  }
+  simplify(0, pts.length - 1)
+  const out = []
+  for (let i = 0; i < pts.length; i++) if (keep[i]) out.push(i)
+  return out
+}
+
 // ---------- 折线/相交 ----------
 
 /** 点到线段的投影：返回 {t, x, y, dist} */
@@ -161,4 +207,29 @@ export function segmentIntersection(a, b, c, d) {
   const u = (qpx * ry - qpy * rx) / denom
   if (t < 0 || t > 1 || u < 0 || u > 1) return null
   return { x: a.x + t * rx, y: a.y + t * ry, t, u }
+}
+
+// ---------- 多边形 ----------
+
+/**
+ * 点是否在多边形内（射线法，支持凹多边形；边界上的点视为在内）。
+ * pts 为 {x, y} 数组，少于 3 点返回 false。
+ */
+export function pointInPolygon(px, py, pts) {
+  if (!Array.isArray(pts) || pts.length < 3) return false
+  let inside = false
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i]
+    const b = pts[j]
+    // 点在边上（叉积 ≈ 0 且投影在段内）-> 视为在内
+    const cross = (px - a.x) * (b.y - a.y) - (py - a.y) * (b.x - a.x)
+    const dot = (px - a.x) * (b.x - a.x) + (py - a.y) * (b.y - a.y)
+    const lenSq = (b.x - a.x) ** 2 + (b.y - a.y) ** 2
+    if (Math.abs(cross) < 1e-12 && dot >= -1e-12 && dot <= lenSq + 1e-12) return true
+    // 水平向右射线：边跨越射线所在水平线且交点在射线右侧
+    const intersects =
+      a.y > py !== b.y > py && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x
+    if (intersects) inside = !inside
+  }
+  return inside
 }

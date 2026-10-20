@@ -16,8 +16,9 @@
 
 export const STRIDE = 7
 
-/** 坐标归一化到 1mm 精度（km 保留 6 位小数），并消除负零 */
+/** 坐标归一化到 1mm 精度（km 保留 6 位小数），并消除负零；非有限数（NaN/Infinity）归零防御 */
 export function roundCoord(v) {
+  if (!Number.isFinite(v)) return 0
   const r = Math.round((v + Number.EPSILON) * 1e6) / 1e6
   return r === 0 ? 0 : r
 }
@@ -124,7 +125,9 @@ export function deleteNode(points, index) {
 }
 
 /**
- * 移除一个顶点（折线去拐点）：端点 -> 缩短；中间节点 -> 移除并直连相邻节点。
+ * 移除一个顶点（右键删点）：端点 -> 缩短；中间节点 -> 移除该节点，
+ * 相邻节点的贝塞尔手柄保留（两侧段用保留的手柄渲染曲线，形状大体保持，
+ * 不丢失两端贝塞尔数据）。
  * 返回 { action: 'none' | 'shorten' | 'vertex', points? }
  */
 export function removeVertex(points, index) {
@@ -137,14 +140,7 @@ export function removeVertex(points, index) {
     return { action: 'shorten', points: out }
   }
   const out = points.slice()
-  out.splice(index * STRIDE, STRIDE) // 移除节点 i
-  // 相邻节点改为角点（直连）
-  const pk = (index - 1) * STRIDE
-  out[pk + 5] = roundCoord(out[pk]) // 前节点的出向手柄 = 自身
-  out[pk + 6] = roundCoord(out[pk + 1])
-  const nk = index * STRIDE
-  out[nk + 3] = roundCoord(out[nk]) // 后节点的入向手柄 = 自身
-  out[nk + 4] = roundCoord(out[nk + 1])
+  out.splice(index * STRIDE, STRIDE) // 移除节点 i，相邻节点手柄原样保留
   return { action: 'vertex', points: out }
 }
 
@@ -166,6 +162,55 @@ export function insertNode(points, index, node) {
 }
 
 /**
+ * 反转路径：节点倒序，每节点双手柄角色互换（入向 <-> 出向）。
+ * 几何形状完全不变（仅遍历方向翻转）；坐标与 z 逐值保留。
+ * 供钢笔"从起点端点续绘"使用：把选中端点翻转为末节点后统一走追加逻辑。
+ */
+export function reversePoints(points) {
+  const n = nodeCount(points)
+  const out = new Array(n * STRIDE)
+  for (let i = 0; i < n; i++) {
+    const src = (n - 1 - i) * STRIDE
+    const dst = i * STRIDE
+    out[dst] = roundCoord(points[src])
+    out[dst + 1] = roundCoord(points[src + 1])
+    out[dst + 2] = roundCoord(points[src + 2])
+    out[dst + 3] = roundCoord(points[src + 5]) // 新入向 = 旧出向
+    out[dst + 4] = roundCoord(points[src + 6])
+    out[dst + 5] = roundCoord(points[src + 3]) // 新出向 = 旧入向
+    out[dst + 6] = roundCoord(points[src + 4])
+  }
+  return out
+}
+
+/** 反转节点级样式数组（与 reversePoints 配套，样式随节点走） */
+export function reverseNodeStyles(styles) {
+  if (!Array.isArray(styles)) return []
+  return styles.slice().reverse()
+}
+
+/** 归一化节点级样式数组：与节点数对齐，元素为 null 或 { fill?, stroke?, width? } */
+export function normalizeNodeStyles(styles, n) {
+  const out = Array.isArray(styles) ? styles.slice(0, n) : []
+  while (out.length < n) out.push(null)
+  return out
+}
+
+/** 在节点下标处插入 null 样式（与 insertNode/splitRoadAt 配套）；n = 插入前节点数 */
+export function insertNodeStyleAt(styles, index, n) {
+  const out = normalizeNodeStyles(styles, n)
+  out.splice(index, 0, null)
+  return out
+}
+
+/** 删除节点下标处的样式（与删点配套）；n = 删除前节点数 */
+export function deleteNodeStyleAt(styles, index, n) {
+  const out = normalizeNodeStyles(styles, n)
+  out.splice(index, 1)
+  return out
+}
+
+/**
  * 归一化节点数组：
  *   stride 7 -> 逐值归整到 1mm；
  *   stride 5 旧数据（x,y,z,hx,hy 单出向手柄）-> 入向=自身坐标，出向=旧手柄；
@@ -177,6 +222,8 @@ export function normalizePoints(points) {
   const out = []
   if (points.length % STRIDE === 0) {
     for (let i = 0; i < points.length; i += STRIDE) {
+      // 防御：过滤非有限坐标节点（历史 bug 可能写入 NaN 假节点）
+      if (!Number.isFinite(points[i]) || !Number.isFinite(points[i + 1])) continue
       out.push(
         roundCoord(points[i]),
         roundCoord(points[i + 1]),

@@ -19,11 +19,23 @@
         <div id="canvas-container" class="canvas-container"></div>
       </main>
 
-      <!-- 右侧属性面板（第 3+ 步填充选中对象属性） -->
-      <aside id="property-panel" class="property-panel" aria-label="属性面板">
-        <div class="panel-section">
-          <h3 class="panel-title">属性</h3>
-          <p class="panel-hint" id="property-hint">未选中对象</p>
+      <!-- 右侧面板：标签卡两层（图层 / 属性 / 样式；第 19 步） -->
+      <aside id="property-panel" class="property-panel" aria-label="右侧面板">
+        <div class="panel-tabs" role="tablist" aria-label="面板切换">
+          <button type="button" class="panel-tab" role="tab" data-panel-tab="layers" aria-selected="true">图层</button>
+          <button type="button" class="panel-tab" role="tab" data-panel-tab="props" aria-selected="false">属性</button>
+          <button type="button" class="panel-tab" role="tab" data-panel-tab="styles" aria-selected="false">样式</button>
+        </div>
+        <div class="panel-tab-body">
+          <!-- 图层清单（自动归类 + 虚拟化；由 src/ui/layerPanel.js 填充） -->
+          <div id="layer-panel" class="panel-section" data-tab="layers"></div>
+          <!-- 属性面板（第 3+ 步填充选中对象属性） -->
+          <div id="property-panel-section" class="panel-section" data-tab="props" hidden>
+            <h3 class="panel-title">属性</h3>
+            <p class="panel-hint" id="property-hint">未选中对象</p>
+          </div>
+          <!-- 样式库卡片面板（一行 5 个，可增添；由 src/ui/stylePanel.js 填充） -->
+          <div id="styles-panel" class="panel-section" data-tab="styles" hidden></div>
         </div>
       </aside>
 
