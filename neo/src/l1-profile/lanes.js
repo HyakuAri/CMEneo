@@ -30,7 +30,7 @@
  */
 
 import { LANE_MAX_REF_PX, LANE_MIN_REF_PX, normalizeLanes } from '../l0-model/normalize.js'
-import { defaultLanes, roadCategory } from '../l0-model/catalog.js'
+import { defaultLanes, defaultStyle, roadCategory } from '../l0-model/catalog.js'
 
 /** 告警码（UI 与测试都按这些字符串匹配，改字面量算破坏性变更） */
 export const LANE_WARNINGS = Object.freeze({
@@ -69,6 +69,12 @@ export function resolveLanes(road, options = {}) {
   if (clamped !== width) widthWarned = true
   width = clamped
 
+  // step（每多一条车道增加多少）：缺省与第一条等宽 → 总数 = count × width（兼容旧数据）。
+  // 同样要钳到 [0.6, 64]：一条低于 0.6 px 的车道看不见，留个 1e-9 的 step 等于"多一条车道但不加宽"
+  let step = Number(road?.style?.step)
+  if (!Number.isFinite(step) || step <= 0) step = width
+  step = clamp(step, LANE_MIN_REF_PX, LANE_MAX_REF_PX)
+
   // 道路级 lanes（缺省 = 一条带子，与迁移口径一致）→ 区间覆盖（只写了的字段生效）
   const base = road?.lanes
   const merged = options.lanes ? { ...(base ?? {}), ...options.lanes } : base
@@ -79,18 +85,19 @@ export function resolveLanes(road, options = {}) {
     warnings.unshift(LANE_WARNINGS.widthClamped)
     stats?.count(LANE_WARNINGS.widthClamped)
   }
-  return { width, count: norm.count, divided: norm.divided, separator: norm.separator, warnings }
+  return { width, step, count: norm.count, divided: norm.divided, separator: norm.separator, warnings }
 }
 
 /**
- * **新建道路**时该用的车道参数 + 单车道宽（来自 catalog）。
+ * **新建道路**时该用的车道参数 + 样式（来自 catalog，含物理米的换算结果）。
  * 与 {@link resolveLanes} 的缺省不同：这里会给出"主干路 4 车道"这样的完整规格。
  * @param {string} category
- * @returns {{width:number, lanes:{count:number, divided:boolean, separator:number}}}
+ * @returns {{style:{width:number, step:number, fill:string, stroke:string},
+ *            lanes:{count:number, divided:boolean, separator:number}}}
  */
 export function suggestLanes(category) {
   const spec = roadCategory(category)
-  return { width: spec.width, lanes: defaultLanes(spec.id) }
+  return { style: defaultStyle(spec.id), lanes: defaultLanes(spec.id) }
 }
 
 /**

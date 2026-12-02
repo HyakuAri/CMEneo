@@ -155,7 +155,7 @@
 
 | 指标 | 实测 | 门槛 |
 |---|---|---|
-| 单元测试 | **410 passed / 23 files**（原 328 + 新增 82） | 全绿 |
+| 单元测试 | **414 passed / 23 files**（原 328 + 新增 86） | 全绿 |
 | 新增测试 | lanes 25 / section 29 / width 20 / polyline-offset 11（另 4 条并进 catalog、road-lab） | 每文件独立可跑 |
 | 单文件行数 | lanes 148 / section 268 / width 135 / polyline 398（+offsetPolyline） | ≤600 |
 | road-lab 断言 | 34 → **37 条：PASS 32 / FAIL 0 / PENDING 5**（A casing、E 车道由真实实现接管） | 0 FAIL |

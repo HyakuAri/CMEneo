@@ -68,6 +68,9 @@ export function migrateRoad(road, isLegacy, stats) {
   style.width = num(style.width, ROAD_DEFAULTS.width)
   style.fill = str(style.fill, ROAD_DEFAULTS.fill)
   style.stroke = str(style.stroke, ROAD_DEFAULTS.stroke)
+  // 决策 D12：`step` = 每多一条车道的增量。缺省与 width 等宽 → 总数 = count × width（旧数据口径）
+  const step = num(style.step, NaN)
+  style.step = Number.isFinite(step) && step > 0 ? step : style.width
 
   // ② 类别：旧 preset 就是类别（第 4.9.1 节：重命名）
   road.category = str(road.category ?? road.preset, ROAD_DEFAULTS.category) || ROAD_DEFAULTS.category

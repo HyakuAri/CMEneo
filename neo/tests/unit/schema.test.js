@@ -55,7 +55,7 @@ describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
     const p = migrate(map)
     const road = p.roads[0]
     expect(road.category).toBe('primary')
-    expect(road.style).toEqual({ width: 12, fill: '#FBEDC0', stroke: '#F7CF91' })
+    expect(road.style).toEqual({ width: 12, step: 12, fill: '#FBEDC0', stroke: '#F7CF91' })
     expect(road.width).toBeUndefined()
     expect(road.fill).toBeUndefined()
     expect(road.preset).toBeUndefined()

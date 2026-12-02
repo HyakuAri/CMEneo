@@ -81,8 +81,12 @@ export function scaledWidth(refPx, view, pixelFactor = 1) {
  *
  * 这是"一圈线"的线宽，**与道路多宽无关**：一条 4px 的服务路和一条 30px 的主干路，
  * 描边都是同样粗细的一圈。只有缩放会改变它。
+ *
+ * **2 的来源**：旧工程 `_已废弃/src/core/RoadRenderer.js:30` 的 `OUTLINE_WIDTH = 4`，
+ * 它是"加在路面宽度上"的总量（描线宽 `w + 4`），所以**每边外露 2 px**。
+ * 本工程的 `edge` 是"每边"，所以取 2（等价于旧版观感）。
  */
-export const EDGE_REF_PX = 1.4
+export const EDGE_REF_PX = 2
 
 /**
  * 描边外扩宽度（第 5.4 节 / 坑 8）。

@@ -6,8 +6,10 @@ import {
   REGION_BASE_TYPES,
   REGION_TYPES,
   ROAD_CATEGORIES,
+  PX_PER_M,
   catalogStats,
   defaultLanes,
+  defaultStyle,
   railPreset,
   regionSpec,
   roadCategory,
@@ -20,6 +22,9 @@ describe('道路类别', () => {
     expect(new Set(ROAD_CATEGORIES.map((c) => c.id)).size).toBe(14)
     for (const c of ROAD_CATEGORIES) {
       expect(c.width).toBeGreaterThan(0)
+      expect(c.step).toBeGreaterThan(0)
+      // 第一条车道含呼吸宽度，所以应当 ≥ 纯车道（step）
+      expect(c.width).toBeGreaterThanOrEqual(c.step)
       expect(c.minZoom).toBeGreaterThanOrEqual(0)
       expect(c.minZoom).toBeLessThan(1)
       expect(c.fill).toMatch(/^#[0-9A-F]{6}$/i)
@@ -39,42 +44,57 @@ describe('道路类别', () => {
   })
 
   it('roadCategory：查得到用查到的，未知回落 secondary', () => {
-    // D12 起 width 是**单车道**宽，不再是整条路宽
-    expect(roadCategory('expressway').width).toBe(3.25)
+    // D12 起 width 是**第一条车道**宽（含呼吸），不再是整条路宽
+    expect(roadCategory('expressway').width).toBeCloseTo(3.5, 12)
+    expect(roadCategory('expressway').step).toBeCloseTo(3.0, 12)
     expect(roadCategory('secondary')).toEqual(roadCategory(DEFAULT_ROAD_CATEGORY))
     expect(roadCategory('nonsense')).toEqual(roadCategory(DEFAULT_ROAD_CATEGORY))
     expect(roadCategory(undefined).id).toBe(DEFAULT_ROAD_CATEGORY)
   })
 
-  it('D12 · 12.9：每个类别的总宽 = count × width + separator（且与 D12 之前的目录逐行相等）', () => {
-    // 旧目录的总宽快照（D12 之前 catalog 里写的就是这个数）。换模型后必须逐行对得上，
-    // 否则既有地图会突然变胖变瘦 —— 这是 12.9 那张表的可执行版本。
-    const legacyTotal = {
-      expressway: 16,
-      trunk: 14,
-      primary: 12,
-      secondary: 8,
-      tertiary: 6,
-      residential: 5,
-      living: 4,
-      service: 3,
-      branch: 4,
-      ramp: 4,
-      pedestrian: 2,
-      cycleway: 2,
-      track: 2,
-      steps: 2,
-    }
+  it('D12 · 12.9：总宽 = 第一条车道 + (n−1)×step + 隔离带，且与物理米 × 夸张系数一致', () => {
+    // 米是唯一真相，px 由 mToRefPx 换算；这条断言把"物理 → 像素"钉死
+    expect(PX_PER_M).toBeCloseTo(1.0, 12) // 0.2 px/m × 5 倍夸张
     for (const c of ROAD_CATEGORIES) {
-      const total = c.lanes.count * c.width + (c.lanes.divided ? c.lanes.separator : 0)
-      expect(total).toBeCloseTo(legacyTotal[c.id], 10)
+      const totalPx = c.width + (c.lanes.count - 1) * c.step + (c.lanes.divided ? c.lanes.separator : 0)
+      const totalM = c.meters.width + (c.lanes.count - 1) * c.meters.step + (c.lanes.divided ? c.meters.separator : 0)
+      expect(totalPx).toBeCloseTo(totalM * PX_PER_M, 12)
+      // 物理换算：px = m × PX_PER_M
+      expect(c.width).toBeCloseTo(c.meters.width * PX_PER_M, 12)
+      expect(c.step).toBeCloseTo(c.meters.step * PX_PER_M, 12)
     }
   })
 
-  it('D12：defaultLanes() 返回拷贝，改它不会污染目录', () => {
+  it('D12 · 12.9：总宽逐条对表（分离路每条车行道各有一条"第一条车道"）', () => {
+    // 分离路的每侧都有自己的呼吸宽度，所以总宽 = cwFor(ceil) + cwFor(floor) + sep
+    const cwFor = (n, w, s) => (n <= 0 ? 0 : w + (n - 1) * s)
+    const totalOf = (id) => {
+      const c = roadCategory(id)
+      return c.lanes.divided
+        ? cwFor(Math.ceil(c.lanes.count / 2), c.width, c.step) + cwFor(Math.floor(c.lanes.count / 2), c.width, c.step) + c.lanes.separator
+        : cwFor(c.lanes.count, c.width, c.step)
+    }
+    // 旧目录（D12 之前）的总宽：快速路 16 / 主干 14 / 次干 12 / 支路 8 …
+    // 新口径下快速路正好还是 16；其余按物理车道宽略变（差异写进 D12 · 12.9 的表）
+    expect(totalOf('expressway')).toBeCloseTo(16, 12)
+    expect(totalOf('trunk')).toBeCloseTo(15, 12)
+    expect(totalOf('primary')).toBeCloseTo(14, 12)
+    expect(totalOf('secondary')).toBeCloseTo(6.5, 12)
+    expect(totalOf('tertiary')).toBeCloseTo(5.6, 12)
+    expect(totalOf('residential')).toBeCloseTo(4.8, 12)
+    expect(totalOf('living')).toBeCloseTo(4.0, 12)
+    // 层级必须单调：快速路 > 主干 > 次干 > 支路 > 街巷 > 居住区 > 生活性
+    const order = ['expressway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living']
+    for (let i = 1; i < order.length; i++) expect(totalOf(order[i - 1])).toBeGreaterThan(totalOf(order[i]))
+  })
+
+  it('D12：defaultLanes() / defaultStyle() 都返回拷贝，改它不会污染目录', () => {
     const a = defaultLanes('expressway')
     a.count = 99
     expect(defaultLanes('expressway').count).toBe(4)
+    const b = defaultStyle('expressway')
+    b.step = 99
+    expect(defaultStyle('expressway').step).toBeCloseTo(3.0, 12)
     expect(roadCategory('expressway').lanes.count).toBe(4)
   })
 })

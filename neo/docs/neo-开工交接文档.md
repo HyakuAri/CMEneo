@@ -736,7 +736,7 @@ points = [x1,y1,z1,ix1,iy1,ox1,oy1, x2,y2,z2,ix2,iy2,ox2,oy2, ...]
 > **权威口径在 [`决策记录.md`](决策记录.md) 的 D12**（本节只是摘要，冲突时以 D12 为准）。
 > ⚠ 2026-12-02：原来这一章写的是 OFMP smart-roads 的「断面声明 → 展开 N 条 band」，
 > **已被 D12 整体取代**（`profile` / `Band` 从数据格式删除）。参考实现换成：
-> **一条路 = 中线 + 总车道数 + 单车道宽 + 隔离带**。
+> **一条路 = 中线 + 总车道数 + 第一条车道宽 + 每车道增量 + 隔离带**。
 
 ### 4.7.1 为什么它是地基，不是一个功能
 
@@ -753,13 +753,22 @@ points = [x1,y1,z1,ix1,iy1,ox1,oy1, x2,y2,z2,ix2,iy2,ox2,oy2, ...]
 ### 4.7.2 数据（存盘）
 
 ```js
-Road.style = { width, fill, stroke }        // width = 单车道宽 + 呼吸宽度（参考 px @20% 缩放）
-Road.lanes = { count, divided, separator }  // count = 总车道数；separator = 隔离带（参考 px）
-Road.attach = { start, end }                // 单行道接到哪条车行道（{road, side}）
+Road.style = {
+  width,  // **第一条车道**宽（含两侧呼吸），参考 px @20% 缩放
+  step,   // 每多一条车道 +多少（纯车道宽）
+  fill, stroke
+}
+Road.lanes  = { count, divided, separator }  // 总车道数 / 是否分离 / 隔离带（参考 px）
+Road.attach = { start, end }                 // 单行道接到哪条车行道（{road, side}）
 ```
 
-派生量（**不存盘**）：`total = count × width + (divided ? separator : 0)`。
-详细展开公式、钳制规则、接头语义见 **D12 · 12.1 / 12.2 / 12.5 / 12.6**。
+派生量（**不存盘**）：`cwFor(n) = width + (n−1)×step`；
+`total = divided ? cwFor(ceil(count/2)) + cwFor(floor(count/2)) + separator : cwFor(count)`。
+
+**米是真相，px 是"米 × 夸张系数"**：catalog 存的是米（默认第一条车道 3.5 m、每加一条 +3 m），
+`PX_PER_M = 1.0`（= 0.2 px/m × **夸张系数 5**）。为什么要有夸张系数：20% 缩放下 1 m 只有 0.2 px，
+真实的 3.5 m 车道是 0.7 px，看不见。旧工程的做法是把宽度直接写屏幕 px（等效夸张 4–5×），
+现在把这个系数显式命名。详细展开公式、钳制规则、接头语义见 **D12 · 12.1 / 12.1b / 12.2 / 12.5 / 12.6**。
 
 ### 4.7.3 渲染：两段独立道路
 
@@ -805,7 +814,7 @@ D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
       "category": "secondary",
       "lanes": { "count": 1, "divided": false, "separator": 0 },
       "attach": { "start": null, "end": null },
-      "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 8 },
+      "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 8, "step": 8 },
       "styleRanges": [],
       "spans": [],
       "oneway": "no",
@@ -823,7 +832,7 @@ D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
       "category": "primary",
       "lanes": { "count": 4, "divided": true, "separator": 2 },
       "attach": { "start": null, "end": null },
-      "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 2.5 },
+      "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 3.25, "step": 2.75 },
       "styleRanges": [],
       "spans": [
         { "from": 3, "to": 12, "kind": "bridge", "level": 1 }
@@ -846,8 +855,9 @@ D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
 | `lanes.count` | 总车道数 | 总车道数（`divided` 时强制 ≥ 2） |
 | `lanes.divided` | `false` | `true` |
 | `lanes.separator` | `0`（写了也会被忽略并告警） | 隔离带宽度（参考 px @20% 缩放） |
-| `style.width` | **单车道宽**（含呼吸），不是总宽 | 同 |
-| 总宽 | `count × width` | `count × width + separator`（**派生，不存**） |
+| `style.width` | **第一条车道**宽（含呼吸），不是总宽 | 同 |
+| `style.step` | 每多一条车道 +多少 | 同 |
+| 总宽 | `cwFor(count)` | `cwFor(ceil)+cwFor(floor) + separator`（**派生，不存**） |
 | 绘制单元 | 2（casing + surface） | 4（两条车行道各 2） |
 | `spans` / `level` / `structure` | 整条路 | **整条路**（两条车行道永远同结构） |
 | `oneway` | 决定方向 | **忽略**（方向由 `drivingSide` + 左右车行道决定，见 D12 · 12.4） |
@@ -859,7 +869,7 @@ D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
 | 旧字段 | 新字段 | 处理 |
 |---|---|---|
 | `preset` | `category` | 重命名 |
-| `width` | `style.width` | 搬进 style（语义按 D12 变成"单车道宽"） |
+| `width` / `step` | `style.width` / `style.step` | 搬进 style（语义按 D12：第一条车道宽 / 每多一条 +多少） |
 | `fill` / `stroke` | `style.fill` / `style.stroke` | 搬进 style |
 | `nodeStyles[i]` | `styleRanges` | 合并连续相同项，见 2.4.5 |
 | `z`（道路级） | `z` | 保留，段级排序用 |
@@ -867,6 +877,7 @@ D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
 | `closed` | `closed` | 不变 |
 | `profile`（v3） | — | **丢弃**（D12 · 12.7：它存物理米，与参考 px 不可换算） |
 | — | `lanes: {count:1, divided:false, separator:0}` | **新增**（一条带子，总宽 = `style.width`） |
+| — | `style.step = style.width` | **新增**（缺省等宽 → 总数 = `count × width`，与旧数据一致） |
 | — | `attach: {start:null, end:null}` | **新增** |
 | — | `spans: []` | **新增，缺省空** |
 | — | `nameCustom` | 由 `name` 非空推导 |

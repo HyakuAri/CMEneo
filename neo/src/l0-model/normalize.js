@@ -277,6 +277,7 @@ function sameStyle(a, b) {
     (a.fill ?? null) === (b.fill ?? null) &&
     (a.stroke ?? null) === (b.stroke ?? null) &&
     (a.width ?? null) === (b.width ?? null) &&
+    (a.step ?? null) === (b.step ?? null) &&
     sameLanes(a.lanes, b.lanes)
   )
 }
@@ -289,6 +290,8 @@ export function cleanStyleOverride(s) {
   if (typeof s.stroke === 'string') out.stroke = s.stroke
   const w = num(s.width, NaN)
   if (Number.isFinite(w) && w > 0) out.width = w
+  const step = num(s.step, NaN)
+  if (Number.isFinite(step) && step > 0) out.step = step
   const lanes = cleanLanesOverride(s.lanes)
   if (lanes) out.lanes = lanes
   return Object.keys(out).length ? out : null

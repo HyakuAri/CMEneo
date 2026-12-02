@@ -85,10 +85,12 @@ describe('002 single-road：最小渲染', () => {
     expect(p.roads.length).toBe(1)
     const road = p.roads[0]
     expect(road.points.length / STRIDE).toBe(3)
-    expect(road.style).toEqual({ width: 8, fill: '#FFFFFF', stroke: '#BBC3BF' })
+    expect(road.style).toEqual({ width: 8, step: 8, fill: '#FFFFFF', stroke: '#BBC3BF' })
     // D12：profile 字段已删除；旧样本按「一条带子」迁移，总宽仍等于 style.width
     expect(road.profile).toBeUndefined()
     expect(road.lanes).toEqual({ count: 1, divided: false, separator: 0 })
+    // D12 · 12.2：step = 每多一条车道的增量；旧数据缺省与 width 等宽（总数 = count × width）
+    expect(road.style.step).toBe(8)
     expect(projectStats(p).nodes).toBe(3)
   })
 })

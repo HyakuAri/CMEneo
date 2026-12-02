@@ -128,7 +128,7 @@ export function checkRoadLab(project) {
   const labView = { scale: 200 } // 20% 缩放 = D4 参考点
   const edgePx = edgeWidth(labView)
   const aCasing = a.map((r) => {
-    const s = expandSection({ width: r.style.width, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator })
+    const s = expandSection({ width: r.style.width, step: r.style.step, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator })
     return { total: s.total, casing: s.total + 2 * edgePx }
   })
   add(
@@ -212,7 +212,7 @@ export function checkRoadLab(project) {
   const eSpecs = e.map((r) => ({
     road: r,
     lanes: r.lanes,
-    s: expandSection({ width: r.style.width, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator }),
+    s: expandSection({ width: r.style.width, step: r.style.step, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator }),
   }))
   add(
     'E',

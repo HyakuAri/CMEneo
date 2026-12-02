@@ -61,7 +61,8 @@ function clamp(v, lo, hi) {
 /**
  * 绘制规格（全部是**参考 px @20% 缩放**，进渲染前还要过 `l1-style/width` 的 D4 曲线）。
  * @typedef {Object} Section
- * @property {number} width              单车道宽
+ * @property {number} width              第一条车道宽（含呼吸）
+ * @property {number} step               每多一条车道增加多少
  * @property {number} count              总车道数
  * @property {boolean} divided
  * @property {number} cwL                左车行道宽（未分离时 = total/2，仅为让下面两式统一）
@@ -74,26 +75,44 @@ function clamp(v, lo, hi) {
  */
 
 /**
+ * 车行道宽度：`第一条车道 + (车道数-1) × 每多一条`（D12 · 12.2）。
+ *
+ * 为什么不是 `车道数 × 单车道宽`：第一条车道带"两侧呼吸宽度"（比纯车道宽），
+ * 后面每条只是纯车道。所以 3.5 m 起步、每加一条 +3 m。
+ * @param {number} n 车道数（<1 时返回 0）
+ * @param {number} width 第一条车道宽
+ * @param {number} step 每多一条车道增加多少
+ * @returns {number}
+ */
+function carriagewayWidth(n, width, step) {
+  const lanes = Math.max(0, Math.trunc(n) || 0)
+  if (lanes === 0) return 0
+  return width + (lanes - 1) * step
+}
+
+/**
  * 车道规格 → 绘制规格。**纯算术，无几何**。
  *
  * ⚠ 入参应当是**已经过 `resolveLanes`（`lanes.js`）校验/钳制**的规格：
  * 本函数只做防御性的内部一致性钳制（`divided` 时 `count ≥ 2`、`sep ≤ cwL+cwR`），
  * **不钳 `width`** —— 宽度的 [0.6, 64] 钳制属于 D4，在 `l1-style/width` 里做。
  * 直接喂未校验的数值（如 `width: 1e9`）会得到同样夸张的 `total`，那是调用方的问题。
- * @param {{width:number, count:number, divided:boolean, separator:number}} spec
+ * @param {{width:number, step:number, count:number, divided:boolean, separator:number}} spec
  * @returns {Section}
  */
 export function expandSection(spec) {
   const width = Math.max(0, Number(spec?.width) || 0)
+  const step = Math.max(0, Number(spec?.step) || 0)
   const divided = spec?.divided === true
   let count = Math.max(1, Math.trunc(Number(spec?.count) || 1))
   // 防御：divided 但车道数不足 2 时 lanesR 会是 0 → 右车行道零宽
   if (divided) count = Math.max(2, count)
 
   if (!divided) {
-    const total = count * width
+    const total = carriagewayWidth(count, width, step)
     return {
       width,
+      step,
       count,
       divided: false,
       cwL: total / 2,
@@ -106,13 +125,14 @@ export function expandSection(spec) {
     }
   }
 
-  const cwL = Math.ceil(count / 2) * width
-  const cwR = Math.floor(count / 2) * width
+  const cwL = carriagewayWidth(Math.ceil(count / 2), width, step)
+  const cwR = carriagewayWidth(Math.floor(count / 2), width, step)
   // sep 的上限是"两条车行道之和"：超过这个数，画面读起来就是两条独立的路（D12 · 12.5）
   const sep = clamp(Number(spec?.separator) || 0, 0, Math.max(0, cwL + cwR))
   const total = cwL + cwR + sep
   return {
     width,
+    step,
     count,
     divided: true,
     cwL,
@@ -136,7 +156,7 @@ export function expandSection(spec) {
  */
 export function sectionOf(road, options = {}) {
   const r = resolveLanes(road, options)
-  const section = expandSection({ width: r.width, count: r.count, divided: r.divided, separator: r.separator })
+  const section = expandSection({ width: r.width, step: r.step, count: r.count, divided: r.divided, separator: r.separator })
   return { section, warnings: r.warnings }
 }
 

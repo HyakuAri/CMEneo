@@ -37,10 +37,10 @@
       const DELTA_LINE = '#f59e0b'
       const BACKDROP = '#CAEEC7' // 浅绿"绿地"，用来证明缝是透明的
 
-      /** 造一条"够 sectionOf 用"的最小道路对象 */
-      const road = (width, count, divided, separator) => ({
+      /** 造一条"够 sectionOf 用"的最小道路对象。step 缺省 = width（等宽车道）。 */
+      const road = (width, count, divided, separator, step = width) => ({
         category: 'primary',
-        style: { width },
+        style: { width, step },
         lanes: { count, divided, separator },
       })
       const sec = (r) => sectionOf(r).section

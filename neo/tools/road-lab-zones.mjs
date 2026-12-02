@@ -125,6 +125,7 @@ function makeRoad({
   nodes,
   category = 'secondary',
   width,
+  step,
   lanes = null,
   z = 0,
   closed = false,
@@ -136,17 +137,20 @@ function makeRoad({
 }) {
   const base = PALETTE[category] ?? PALETTE.secondary
   const lane = lanes ?? { ...SINGLE }
+  const laneWidth = width ?? base.width
   return {
     id,
     points: flatten(nodes),
     closed,
     z,
     category,
-    // 决策 D12：style.width 是**单车道宽**；没给 lanes 时按一条带子算，总宽仍等于 width
+    // 决策 D12：style.width = **第一条车道**宽，style.step = 每多一条车道的增量。
+    // lab 的默认是"等宽"（step = width），总宽仍等于 count × width，与改动前的几何完全一致。
     lanes: { count: lane.count, divided: lane.divided, separator: lane.separator },
     attach: { start: null, end: null },
     style: {
-      width: width ?? base.width,
+      width: laneWidth,
+      step: step ?? laneWidth,
       fill: base.fill,
       stroke: base.stroke,
     },

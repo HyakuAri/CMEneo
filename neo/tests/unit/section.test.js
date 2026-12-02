@@ -8,12 +8,42 @@ import {
   shiftPath,
 } from '../../src/l1-profile/section.js'
 import { classifyTransition, mergeLanes, resolveLanes, suggestLanes, LANE_WARNINGS } from '../../src/l1-profile/lanes.js'
+import { PX_PER_M, ROAD_CATEGORIES } from '../../src/l0-model/catalog.js'
 
-/** 便捷构造 */
-const spec = (width, count, divided = false, separator = 0) => ({ width, count, divided, separator })
+/**
+ * 便捷构造。`step` 缺省 = width（等宽车道）→ 总数 = count × width，
+ * 这样本文件里按旧口径写的期望值仍然成立；专门的 step≠width 用例见"每多一条 +step"那组。
+ */
+const spec = (width, count, divided = false, separator = 0, step = width) => ({ width, step, count, divided, separator })
+
+describe('expandSection：车行道宽度 = 第一条 + (n−1)×step（D12 · 12.2）', () => {
+  it('step = width 时退化成 count × width（与旧口径一致）', () => {
+    const s = expandSection(spec(4, 3))
+    expect(s.total).toBe(12)
+    expect(s.step).toBe(4)
+  })
+
+  it('step ≠ width：第一条带呼吸更宽，后面每条是纯车道', () => {
+    // 3.5 m 起步、每加一条 +3 m
+    const s = expandSection({ width: 3.5, step: 3, count: 4, divided: false, separator: 0 })
+    expect(s.total).toBeCloseTo(3.5 + 3 * 3, 12) // 12.5
+    const d = expandSection({ width: 3.5, step: 3, count: 4, divided: true, separator: 2 })
+    // 每侧 2 条 = 3.5 + 3 = 6.5，总 = 6.5 + 6.5 + 2
+    expect(d.cwL).toBeCloseTo(6.5, 12)
+    expect(d.cwR).toBeCloseTo(6.5, 12)
+    expect(d.total).toBeCloseTo(15, 12)
+  })
+
+  it('奇数车道：左 ceil、右 floor，各自按 (n−1)×step 算', () => {
+    const s = expandSection({ width: 3.5, step: 3, count: 3, divided: true, separator: 2 })
+    expect(s.cwL).toBeCloseTo(6.5, 12) // 2 条
+    expect(s.cwR).toBeCloseTo(3.5, 12) // 1 条
+    expect(s.delta).toBeCloseTo((3.5 - 6.5) / 2, 12)
+  })
+})
 
 describe('expandSection：D12 · 12.2 的四个公式', () => {
-  it('未分离：total = count × width，delta = 0', () => {
+  it('未分离：total = count × width（step = width 时），delta = 0', () => {
     const s = expandSection(spec(4, 2))
     expect(s.total).toBe(8)
     expect(s.delta).toBe(0)
@@ -38,17 +68,23 @@ describe('expandSection：D12 · 12.2 的四个公式', () => {
     expect(s.delta).toBeCloseTo(-1.5, 12)
   })
 
-  it('每类的 5 种组合逐条对表（catalog 的缺省值）', () => {
-    const table = [
-      { id: 'expressway', count: 4, divided: true, separator: 3, width: 3.25, total: 16 },
-      { id: 'trunk', count: 4, divided: true, separator: 2, width: 3.0, total: 14 },
-      { id: 'primary', count: 4, divided: true, separator: 2, width: 2.5, total: 12 },
-      { id: 'secondary', count: 2, divided: false, separator: 0, width: 4.0, total: 8 },
-      { id: 'tertiary', count: 2, divided: false, separator: 0, width: 3.0, total: 6 },
-    ]
-    for (const row of table) {
-      const s = expandSection(spec(row.width, row.count, row.divided, row.separator))
-      expect(s.total).toBeCloseTo(row.total, 12)
+  it('catalog 的 14 个类别逐条对表（总宽与物理规格一致）', () => {
+    // ⚠ 分离路是**两条车行道**，每条都各自有一条"第一条车道"（各带自己的呼吸宽度），
+    // 所以总宽 = cwFor(ceil) + cwFor(floor) + sep，**不是** width + (count-1)×step + sep
+    const cwFor = (n, w, s) => (n <= 0 ? 0 : w + (n - 1) * s)
+    for (const c of ROAD_CATEGORIES) {
+      const s = expandSection({ width: c.width, step: c.step, count: c.lanes.count, divided: c.lanes.divided, separator: c.lanes.separator })
+      const want = c.lanes.divided
+        ? cwFor(Math.ceil(c.lanes.count / 2), c.width, c.step) + cwFor(Math.floor(c.lanes.count / 2), c.width, c.step) + c.lanes.separator
+        : cwFor(c.lanes.count, c.width, c.step)
+      expect(s.total).toBeCloseTo(want, 12)
+      // 同一套式子用"米"算一遍，再乘夸张系数，结果必须一致（px 只是米的缩放）
+      const wantM = c.lanes.divided
+        ? cwFor(Math.ceil(c.lanes.count / 2), c.meters.width, c.meters.step) +
+          cwFor(Math.floor(c.lanes.count / 2), c.meters.width, c.meters.step) +
+          c.meters.separator
+        : cwFor(c.lanes.count, c.meters.width, c.meters.step)
+      expect(s.total).toBeCloseTo(wantM * PX_PER_M, 12)
     }
   })
 })
@@ -233,7 +269,7 @@ describe('resolveLanes / suggestLanes / mergeLanes / classifyTransition', () => 
 
   it('width 非法 → 退回类别缺省 + 告警', () => {
     const r = resolveLanes({ category: 'expressway', style: { width: 0 } })
-    expect(r.width).toBeCloseTo(3.25, 12)
+    expect(r.width).toBeCloseTo(3.5, 12) // catalog 的第一条车道宽
     expect(r.warnings).toContain(LANE_WARNINGS.widthClamped)
   })
 
@@ -249,7 +285,11 @@ describe('resolveLanes / suggestLanes / mergeLanes / classifyTransition', () => 
   })
 
   it('suggestLanes 给新建道路用（与迁移缺省不同：这里是"主干路 4 车道"）', () => {
-    expect(suggestLanes('primary')).toEqual({ width: 2.5, lanes: { count: 4, divided: true, separator: 2 } })
+    const s = suggestLanes('primary')
+    // primary：第一条车道 3.25 m、每多一条 +2.75 m、4 车道、隔离带 2 m（PX_PER_M = 1）
+    expect(s.style.width).toBeCloseTo(3.25, 12)
+    expect(s.style.step).toBeCloseTo(2.75, 12)
+    expect(s.lanes).toEqual({ count: 4, divided: true, separator: 2 })
     expect(suggestLanes('nonsense').lanes.count).toBe(2) // 回落 secondary
   })
 

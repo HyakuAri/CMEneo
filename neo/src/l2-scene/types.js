@@ -102,8 +102,9 @@
  * @property {boolean} closed
  * @property {number} z                     道路级 Z（节点 z 优先；v1 迁移用）
  * @property {string} category              道路类别（快速路/主路/次级/支路…，目录见 l0-model/catalog）
- * @property {{width:number, fill:string, stroke:string}} style
- *                                          `width` = **单车道宽 + 呼吸宽度**（参考 px @20% 缩放）
+ * @property {{width:number, step:number, fill:string, stroke:string}} style
+ *                                          `width` = **第一条车道**宽（含呼吸）、`step` = 每多一条车道增加的宽度，
+ *                                          都是参考 px @20% 缩放（决策 D12 · 12.2）
  * @property {Lanes} lanes                  车道数与隔离带（决策 D12）
  * @property {RoadAttach} attach            接头：端点是否落在别的某条车行道上（缺省两端 null）
  * @property {StyleRange[]} styleRanges     区间样式覆盖（取代旧的 nodeStyles）
@@ -126,7 +127,7 @@
  * @typedef {Object} StyleRange
  * @property {number} from
  * @property {number} to
- * @property {{fill?:string, stroke?:string, width?:number, lanes?:Partial<Lanes>}} style
+ * @property {{fill?:string, stroke?:string, width?:number, step?:number, lanes?:Partial<Lanes>}} style
  */
 
 /**

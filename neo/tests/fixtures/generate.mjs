@@ -98,10 +98,10 @@ export function buildDenseProject(spec = {}) {
       closed: false,
       z: 0,
       category,
-      // 决策 D12：一条带子（迁移期口径），总宽 = style.width
+      // 决策 D12：一条带子（迁移期口径），总宽 = style.width；step 与 width 等宽
       lanes: { count: 1, divided: false, separator: 0 },
       attach: { start: null, end: null },
-      style: { ...STYLES[category] },
+      style: { ...STYLES[category], step: STYLES[category].width },
       styleRanges: [],
       spans: [],
       level: 0,

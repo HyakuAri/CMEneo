@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { migrate } from '../../src/l0-model/schema.js'
 import { buildFakeScene, edgeWidth, projectBounds } from '../../src/l2-scene/fake-build.js'
-import { scaledWidth } from '../../src/l1-style/width.js'
+import { EDGE_REF_PX, scaledWidth } from '../../src/l1-style/width.js'
 import { createCanvasBackend } from '../../src/l3-backend/canvas.js'
 
 import empty from '../fixtures/001-empty.json'
@@ -71,7 +71,7 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
     const surfacePx = scaledWidth(8, view)
     expect(surfacePx).toBeCloseTo(8 * Math.SQRT1_2, 10)
     expect(surface.style.width).toBeCloseTo(surfacePx, 10)
-    expect(edgeWidth(view)).toBeCloseTo(1.4 * Math.SQRT1_2, 10)
+    expect(edgeWidth(view)).toBeCloseTo(EDGE_REF_PX * Math.SQRT1_2, 10)
     expect(casing.style.width).toBeCloseTo(surfacePx + 2 * edgeWidth(view), 10)
     expect(casing.style.lineCap).toBe('round') // 断头 round（第 8 章 H 区）
   })
@@ -85,9 +85,9 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
   })
 
   it('edge 只受缩放影响，钳制在 [0.25, 4]（与路宽无关）', () => {
-    expect(edgeWidth({ scale: 5 })).toBe(0.25) // 缩到最小 → 下限
-    expect(edgeWidth({ scale: 200 })).toBeCloseTo(1.4, 12) // 参考点
-    expect(edgeWidth({ scale: 1000 })).toBeCloseTo(1.4 * Math.sqrt(5), 12) // 100%
+    expect(edgeWidth({ scale: 1 })).toBe(0.25) // 缩到最小 → 下限
+    expect(edgeWidth({ scale: 200 })).toBeCloseTo(EDGE_REF_PX, 12) // 参考点
+    expect(edgeWidth({ scale: 1000 })).toBe(4) // 100% 撞到上限
     expect(edgeWidth({ scale: 1e6 })).toBe(4) // 上限
   })
 

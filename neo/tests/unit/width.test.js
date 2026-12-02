@@ -64,14 +64,15 @@ describe('edge 钳制（第 5.4 节 / 坑 8）', () => {
     expect(new Set(edges).size).toBe(1)
   })
 
-  it('只随缩放变化：20% → 1×，100% → √5 倍（上限 4 px 内）', () => {
+  it('只随缩放变化：20% → 1×，100% 撞到 4 px 上限', () => {
     expect(edgeWidth({ scale: 200 })).toBeCloseTo(EDGE_REF_PX, 12)
-    expect(edgeWidth({ scale: 1000 })).toBeCloseTo(EDGE_REF_PX * Math.sqrt(5), 12)
-    expect(edgeWidth({ scale: 50 })).toBeCloseTo(EDGE_REF_PX * 0.5, 12)
+    // 2 × √5 = 4.47 > 上限 4，所以 100% 时正好是 4
+    expect(edgeWidth({ scale: 1000 })).toBe(EDGE_MAX_PX)
+    expect(edgeWidth({ scale: 50 })).toBeCloseTo(EDGE_REF_PX * 0.5, 12) // 5% 缩放
   })
 
   it('缩到很小时不低于 0.25 px（否则描边消失），放大时不超过 4 px', () => {
-    expect(edgeWidth({ scale: 5 })).toBe(EDGE_MIN_PX)
+    expect(edgeWidth({ scale: 1 })).toBe(EDGE_MIN_PX)
     expect(edgeWidth({ scale: 1e6 })).toBe(EDGE_MAX_PX)
   })
 

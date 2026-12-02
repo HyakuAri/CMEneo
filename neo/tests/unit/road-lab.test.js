@@ -162,9 +162,9 @@ describe('road-lab：可复现与数据契约', () => {
     expect(total('labE_6lane')).toBeCloseTo(22.5, 10) // 6 × 3.25 + 3
     expect(total('labE_odd')).toBeCloseTo(11, 10) // 3 × 3 + 2
 
-    // 奇数 3 车道：左侧 2 条、右侧 1 条 → cwL − cwR = 单车道宽
+    // 奇数 3 车道：左侧 2 条、右侧 1 条
     const odd = byId.labE_odd
-    const s = expandSection({ width: odd.style.width, count: odd.lanes.count, divided: odd.lanes.divided, separator: odd.lanes.separator })
+    const s = expandSection({ width: odd.style.width, step: odd.style.step, count: odd.lanes.count, divided: odd.lanes.divided, separator: odd.lanes.separator })
     expect(s.cwL).toBeCloseTo(6, 10)
     expect(s.cwR).toBeCloseTo(3, 10)
     expect(s.delta).toBeCloseTo(-1.5, 10)
