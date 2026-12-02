@@ -28,11 +28,11 @@
  * |---|---|---|
  * | 1 | 旧工程存档 | `preset/width/fill/stroke` 平铺、`nodeStyles`、stride 3/5 |
  * | 2 | neo 第一版 | `category` + `style{}` + `styleRanges[]` + `nameCustom` |
- * | 3 | neo 断面版 | v2 + `profile` + `spans`（第 4.7 / 4.8 节） |
+ * | 3 | neo 断面版（已废弃） | v2 + `profile` + `spans`；`profile` 已被决策 D12 删除 |
+ * | 4 | neo 车道版（当前） | `lanes{count, divided, separator}` + `attach`；见决策 D12 |
  *
  * 第 4.1 节的 typedef 写的是 `version: 2`，而第 4.8 节的完整示例是 `"version": 3`；
- * 本文档以 4.8 的示例为准（它带 profile/spans，是唯一可照着写样本的完整示例），
- * 并保留 v2 作为可载入的中间版本，见 `l0-model/schema.js` 的 `migrate()`。
+ * 本文档以 4.8 的示例为准，并保留 v2 / v3 作为可载入的中间版本，见 `l0-model/schema.js` 的 `migrate()`。
  *
  * ── 分层（只准往下 import）────────────────────────────────────
  * ```
@@ -91,20 +91,26 @@
  */
 
 /**
- * 道路。**普通路 = `profile: null`；断面路 = `profile` 为对象**（第 4.7 节）。
+ * 道路。
+ *
+ * 一条路 = **中线 + 车道数 + 单车道宽 + 隔离带**（决策 D12）。
+ * `style.width` 是**单车道宽**（含两侧呼吸宽度），总宽是派生量、不存盘：
+ * `total = count × width + (divided ? separator : 0)`。
  * @typedef {Object} Road
  * @property {string} id
  * @property {number[]} points              stride 7 节点数组（见文件头）
  * @property {boolean} closed
  * @property {number} z                     道路级 Z（节点 z 优先；v1 迁移用）
  * @property {string} category              道路类别（快速路/主路/次级/支路…，目录见 l0-model/catalog）
- * @property {Profile|null} profile         断面声明；null = 普通路（**默认**，不自动升级）
  * @property {{width:number, fill:string, stroke:string}} style
+ *                                          `width` = **单车道宽 + 呼吸宽度**（参考 px @20% 缩放）
+ * @property {Lanes} lanes                  车道数与隔离带（决策 D12）
+ * @property {RoadAttach} attach            接头：端点是否落在别的某条车行道上（缺省两端 null）
  * @property {StyleRange[]} styleRanges     区间样式覆盖（取代旧的 nodeStyles）
  * @property {Span[]} spans                 结构区段（桥/隧/地面 + level）
  * @property {-1|0|1} level                 平面层次（-1 地下 / 0 地面 / 1 高架）
  * @property {'ground'|'bridge'|'tunnel'} structure
- * @property {'no'|'yes'|'-1'} oneway       断面路忽略此字段（方向由 band.direction 决定）
+ * @property {'no'|'yes'|'-1'} oneway       单向行驶。**分离路忽略此字段**（方向由 drivingSide 决定，见 D12 · 12.4）
  * @property {'right'|'left'} drivingSide
  * @property {Object} properties            自由扩展字段（不参与渲染）
  * @property {boolean} visible
@@ -116,10 +122,11 @@
 /**
  * 区间样式覆盖。**段**指 `i -> i+1` 这一段；闭合路的最后一段是 `n-1 -> 0`。
  * `from`/`to` 都是**段起点节点下标**，闭区间。
+ * `style.lanes` 是**部分覆盖**（只写要改的字段，其余继承道路级），用于沿路改变车道数 / 隔离带（D12 · 12.10）。
  * @typedef {Object} StyleRange
  * @property {number} from
  * @property {number} to
- * @property {{fill?:string, stroke?:string, width?:number}} style
+ * @property {{fill?:string, stroke?:string, width?:number, lanes?:Partial<Lanes>}} style
  */
 
 /**
@@ -233,40 +240,48 @@
  */
 
 /* ============================================================
- * Profile —— 断面声明（第 4.7 节，工程地基）
+ * Lanes / Attach —— 车道模型（决策 D12）
  * ============================================================ */
 
 /**
- * 断面声明。存**用户语义**（车道数 × 车道宽），不存展开后的左右宽度；
- * 展开规则见第 4.7.3 节，由 `l1-profile` 在运行时算，**不存盘**。
- * 只对 `smartRoadAllowed(category)` 为真的类别启用；小路保持 `profile: null`。
- * @typedef {Object} Profile
- * @property {'oneway'|'undivided'|'divided'} mode
- * @property {number} carriagewayWidth      单车道宽（m）
- * @property {number} lanesPerDirection     单向车道数
- * @property {number} medianWidth           中央分隔带（m），仅 divided 生效
- * @property {{left:ProfileSide, right:ProfileSide}} sides
- * @property {{left:boolean, right:boolean, width:number}} sidewalk
- * @property {{left:boolean, right:boolean, width:number}} cycle
+ * 车道数与隔离带。**三个参数正交**，不能互相推：
+ * - `count` 回答"总共有几条车道"；
+ * - `divided` 回答"中间有没有隔离带（有没有两条独立车行道）"；
+ * - `oneway`（在 {@link Road} 上）回答"是不是单向通行"。
+ *
+ * 所以 `count=2, divided=false, oneway='no'` 是**双向单车道不分隔**（最常见的城市支路），
+ * `count=2, divided=false, oneway='yes'` 是**单行道 2 车道**——几何完全一样，区别只在箭头。
+ *
+ * 派生量（**不存盘**，`l1-profile/section` 算）：
+ * ```
+ * divided=false:  total = count × width
+ * divided=true :  lanesL = ceil(count/2), lanesR = floor(count/2)
+ *                 cwL = lanesL × width, cwR = lanesR × width
+ *                 total = cwL + cwR + separator
+ *                 δ = (cwR − cwL) / 2      // 整条带的中心相对中线的偏移
+ * ```
+ * @typedef {Object} Lanes
+ * @property {number} count                总车道数（≥1）。`divided=true` 时会被钳到 ≥2
+ * @property {boolean} divided             是否双向分离（两条车行道 + 隔离带）
+ * @property {number} separator            隔离带宽度（参考 px @20% 缩放，默认 0）。`divided=false` 时忽略
  */
 
 /**
- * 断面里的一侧（辅路）。
- * @typedef {Object} ProfileSide
- * @property {boolean} enabled
- * @property {number} width                 辅路宽度（m）
- * @property {number} gap                   与主路外缘的净距（m）
- * @property {string} type                  辅路的 category
+ * 接头（D12 · 12.6）。端点坐标与对方节点**完全相同（真共享节点）**；
+ * 横向偏移量 `d = separator/2 + 车行道宽/2` **不存盘**，渲染时算。
+ *
+ * `side` 指**被接入那条路**的车行道（按其自身 `points` 走向的左右）。
+ * `road` 必须存：一个节点常被 3–4 条路共用，光看坐标判断不出接的是哪条。
+ * 引用的路被删除后**不算错**，按"无 attach"（不偏移）处理。
+ * @typedef {Object} RoadAttach
+ * @property {AttachEnd|null} start
+ * @property {AttachEnd|null} end
  */
 
 /**
- * 展开后的一条物理条带（**运行时产物，不存盘**）。
- * @typedef {Object} Band
- * @property {string} key                   'median'|'forward'|'backward'|'side_L'|'side_R'|'sidewalk_L'|…
- * @property {number} offset                相对中线的偏移（m，正 = drivingSide 的右手侧）
- * @property {number} width                 m
- * @property {'yes'|'-1'} direction         该带的车行方向（oneway 箭头用）
- * @property {'carriageway'|'median'|'side'|'sidewalk'|'cycle'} role
+ * @typedef {Object} AttachEnd
+ * @property {string} road                 被接入的道路 id
+ * @property {'L'|'R'} side                该路的左 / 右车行道
  */
 
 /* ============================================================

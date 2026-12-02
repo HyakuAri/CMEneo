@@ -16,9 +16,14 @@
  */
 
 import { boundsOfPoints, mergeBounds } from '../l0-geom/vector.js'
+import { sectionOf, shiftPath } from '../l1-profile/section.js'
+import { edgeWidth, scaledSectionWidths } from '../l1-style/width.js'
 
 /** 100% 缩放（附录 B） */
 export const BASE_SCALE = 1000
+
+// 描边外扩宽度统一由 `l1-style/width` 提供（第 5.4 节 edge 钳制），这里只是转出去给旧调用方
+export { edgeWidth }
 
 /**
  * 排序分组（真正的 paintClass 分层在波次 2 的 `l2-scene/sort`）：
@@ -42,10 +47,7 @@ export const BASE_SCALE = 1000
 export const LAYER = { area: -10, tunnel: -1, ground: 0, bridge: 1, top: 9 }
 export const GROUP = { area: 0, casing: 1, surface: 2, rail: 3, label: 4 }
 
-/** 描边外扩宽度（第 5.4 节 edge 钳制：min(4px, max(0.25, 屏宽 × 0.18))） */
-export function edgeWidth(width) {
-  return Math.min(4, Math.max(0.25, width * 0.18))
-}
+/** 描边外扩宽度（第 5.4 节 edge 钳制：min(4px, max(0.25, 屏宽 × 0.18))）——实现在 l1-style/width */
 
 function gradeRank(category) {
   return { expressway: 3, motorway: 3, primary: 2, secondary: 1, branch: 0 }[category] ?? 0
@@ -135,26 +137,35 @@ export function buildFakeScene(project, view) {
 
   for (const road of project.roads) {
     if (!road.visible) continue
-    const width = road.style.width
+    // 决策 D12：宽度与车道由 l1-profile 展开，D4 曲线由 l1-style 逐分量折算成屏幕 px
+    const { section } = sectionOf(road)
+    const px = scaledSectionWidths(section, view)
     const grade = gradeRank(road.category)
     const z = averageZ(road.points)
-    const geometry = { type: 'bezier', points: road.points, closed: road.closed }
-    // 一条普通路 = 2 个绘制单元；断面路的 bands.length × 2 是波次 2 的事（第 4.7.3 节）
-    // 层 = 结构层（tunnel -1 / ground 0 / bridge 1）：跨层时整条盖住下层，见文件头
-    items.push({
-      key: `casing:${road.id}:0`,
-      kind: 'casing',
-      z: zKey(road.level, GROUP.casing, z, grade, seq++),
-      geometry,
-      style: baseStyle({ stroke: road.style.stroke, width: width + 2 * edgeWidth(width) }),
-    })
-    items.push({
-      key: `surface:${road.id}:0`,
-      kind: 'surface',
-      z: zKey(road.level, GROUP.surface, z, grade, seq++),
-      geometry,
-      style: baseStyle({ fill: road.style.fill, width }),
-    })
+    // 两段独立道路：每条车行道各自 casing + surface；中间那道缝**什么都不画**（D12 · 12.3）
+    // 结构（桥/隧/地面）永远是整条路的属性，两条车行道同结构，不允许单边改
+    for (const cw of px.carriageways) {
+      // 未分离路只有一段，key 沿用历史的 `:0`（`casing:road_1:0`）；
+      // 分离路两段，key 用 `:L` / `:R` 区分（波次 2 的 build 还会再拼上 level 段号）
+      const part = px.carriageways.length === 1 ? '0' : cw.side
+      const worldOffset = view.scale > 0 ? cw.offset / view.scale : 0
+      const points = worldOffset !== 0 ? shiftPath(road.points, worldOffset, { closed: road.closed }) : road.points
+      const geometry = { type: 'bezier', points, closed: road.closed }
+      items.push({
+        key: `casing:${road.id}:${part}`,
+        kind: 'casing',
+        z: zKey(road.level, GROUP.casing, z, grade, seq++),
+        geometry,
+        style: baseStyle({ stroke: road.style.stroke, width: cw.width + 2 * edgeWidth(cw.width) }),
+      })
+      items.push({
+        key: `surface:${road.id}:${part}`,
+        kind: 'surface',
+        z: zKey(road.level, GROUP.surface, z, grade, seq++),
+        geometry,
+        style: baseStyle({ fill: road.style.fill, width: cw.width }),
+      })
+    }
   }
 
   for (const rail of project.rails) {

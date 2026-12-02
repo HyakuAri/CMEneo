@@ -2,7 +2,8 @@
 
 > **怎么看**：一个「波次」= 交接文档第 8 章的一个阶段；每行末尾的 `l` = 这件事落在哪个层（代码目录）。
 > 勾选状态只有三种：`- [x]` 完成（写完成日期）/ `- [ ]` 未开始 / `- [~]` 进行中。
-> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6 完成（2026-12-01，`l0-*` 合计 14/14 全齐）；C / D / E 线未开始。**
+> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6 完成（2026-12-01，`l0-*` 合计 14/14 全齐）；
+> C 线 3/10 完成（2026-12-02：决策 D12 落地 —— 车道模型 / 绘制规格 / D4 宽度）；D / E 线未开始。**
 > 报告：[A 线](changes/2026-12-01-波次1-A线.md) · [A 线收尾](changes/2026-12-01-波次1-A线-收尾.md) · [B 线](changes/2026-12-01-波次1-B线.md)
 
 图例：`l0` 地基（几何/数据/空间/历史）· `l1` 派生（LOD/断面/端帽/宽度/标注）· `l2` 场景 · `l3` 画布后端 · `l4` 工具与命中 · `l5` 命令与状态 · `l6` 界面
@@ -15,7 +16,8 @@
 
 - [x] 目录骨架 + `package.json` + `vite.config.js` + `styles/app.css` · 装配 · 2026-12-01
 - [x] `src/debug.js` 统一调试开关（`?debug=1` / `localStorage.neoDebug`）+ 统计器 · 基础设施 · 2026-12-01
-- [x] `src/l2-scene/types.js` 契约冻结（Project / View / Scene / DrawItem / Command / Tool / Profile / Band，纯 JSDoc） · **l2** · 2026-12-01
+- [x] `src/l2-scene/types.js` 契约冻结（Project / View / Scene / DrawItem / Command / Tool，纯 JSDoc） · **l2** · 2026-12-01
+  - 2026-12-02 决策 D12：`Profile` / `Band` / `ProfileSide` 删除，新增 `Lanes` / `RoadAttach` / `AttachEnd`
 - [x] `src/l0-model/schema.js` + `normalize.js` + `elements.js`：`createEmptyProject` / `validate` / `migrate`（v1/v2→v3）/ `projectStats` · **l0-model** · 2026-12-01
 - [x] `src/l0-geom/vector.js`：1mm 量化、向量、包围盒、单位换算、比例尺刻度 · **l0-geom** · 2026-12-01
 - [x] `src/l3-backend/canvas.js`：Scene → Canvas 2D，draw call / 帧耗时 / fps · **l3-backend** · 2026-12-01
@@ -60,7 +62,7 @@
 
 ---
 
-## 波次 1 · 五条线并行 — 进行中（A 线 6/6、B 线 6/6 完成；C–E 未开始）
+## 波次 1 · 五条线并行 — 进行中（A 线 6/6、B 线 6/6、C 线 3/10；D–E 未开始）
 
 > **口径以本文件为准**（用户 2026-12-01 明确：`HANDOFF.md` 可能有错）。A 线 = 下面 6 项，已全部完成。
 
@@ -72,7 +74,7 @@
 |---|---|---|---|
 | **A 算法** | `l0-geom/*`（7 文件） | 纯几何：坐标 / 相机 / 贝塞尔 / 折线 / 简化 / 面布尔 / 偏移 | 无依赖 |
 | **B 数据** | `l0-model/`（`nodes` / `ids` / `catalog`）+ `l0-spatial/`（`bvh` / `grid`）+ `l0-history/`（`snapshot`） | **数据的读写与索引**：节点增删反转（含 spans 实时跟随）、id 生成、类别目录、空间索引、撤销快照。**不派生任何绘制用数据** | 只要 A 线（`splitAt`；`rbush` 包装） |
-| **C 派生** | `l1-lod/` `l1-profile/` `l1-derive/` `l1-style/` `l1-layout/` | 从 `Project` 派生**绘制用**数据：LOD 分级、断面展开、端帽、重叠、样式解析、宽度、文字排布 | 只要 `types.js` + A 线（展平/简化/弧长） |
+| **C 派生** | `l1-lod/` `l1-profile/` `l1-derive/` `l1-style/` `l1-layout/` | 从 `Project` 派生**绘制用**数据：LOD 分级、车道展开、端帽、重叠、样式解析、宽度、文字排布 | 只要 `types.js` + A 线（展平/简化/弧长） |
 | **D 后端** | `l3-backend/svg` / `bitmap` | 输出：线描 SVG、位图金字塔 | 只要 `types`（假 Scene） |
 | **E 交互** | `l4-hit` / `l4-tools` / `l5-commands` / `l5-store` / `l6-ui` | 命中、工具、命令、状态、界面（**按 D7：不提前**） | 只要 `types`（假 Scene）+ A 线（最近点） |
 
@@ -135,16 +137,29 @@
 
 ### C 派生线 · `l1-*`
 
+> **⚠ 2026-12-02 口径变更（决策 D12）**：C 线前两项从「`profile` 断面 / band 展开」改成
+> 「`lanes` 车道参数 / 两条车行道的绘制规格」。D2 的 band 模型作废。
+
 - [ ] `l1-lod/levels.js` LOD 分级（pxPerNode 判据 + ±20% 滞回，坑 1） · l1-lod
 - [ ] `l1-lod/pick.js` 选级 · l1-lod
-- [ ] `l1-profile/profile.js` 断面声明校验 + 预设 · l1-profile
-- [ ] `l1-profile/section.js` band 展开（1/1/2/4，决策 D2） · l1-profile
+- [x] `l1-profile/lanes.js` **车道参数解析**（`lanes` 校验 / 逐分量钳制 / 告警码 / `suggestLanes` / `classifyTransition`，107 行） · **l1-profile** · 2026-12-02
+- [x] `l1-profile/section.js` **绘制规格**（`expandSection` / `sectionOf` / `attachOffset` / `sectionSteps` 变宽分段 / `shiftPath`，219 行） · **l1-profile** · 2026-12-02
 - [ ] `l1-derive/caps.js` 端帽压制（坑 7） · l1-derive
 - [ ] `l1-derive/overlap.js` 重叠区求交（坑 9） · l1-derive
 - [ ] `l1-style/resolve.js` 样式解析（styleRanges / 选中态） · l1-style
-- [ ] `l1-style/width.js` 宽度与 edge 钳制（决策 D4：`w × (缩放/20%)^0.5`，钳制 0.6–64 px） · l1-style
+- [x] `l1-style/width.js` **宽度与 edge 钳制**（决策 D4：`w × (缩放/0.2)^0.5` 钳 0.6–64 px；`scaledSectionWidths` **逐分量**折算，137 行） · **l1-style** · 2026-12-02
 - [ ] `l1-layout/text.js` 文字测量与碰撞 · l1-layout
 - [ ] `l1-layout/road-label.js` 路名（textPath 22.5°，整条弧长中点） · l1-layout
+
+**C 线前 3 项验收数字（2026-12-02）**
+
+| 指标 | 实测 | 门槛 |
+|---|---|---|
+| 单元测试 | **407 passed / 23 files**（原 328 + 新增 79） | 全绿 |
+| 新增测试 | lanes 25 / section 29 / width 20 / polyline-offset 11（另 4 条并进 catalog、road-lab） | 每文件独立可跑 |
+| 单文件行数 | lanes 148 / section 268 / width 135 / polyline 398（+offsetPolyline） | ≤600 |
+| road-lab 断言 | 34 → **37 条：PASS 32 / FAIL 0 / PENDING 5**（A casing、E 车道由真实实现接管） | 0 FAIL |
+| 极端用例 | `sep=1e6` → 夹到 `cwL+cwR`；`width=1e-9` → 0.6 px；`width=1e9` → 64 px；`divided+count=1` → 强制 2 | 不崩、不 NaN、不撕裂 |
 
 ### D 后端线 · `l3-backend`
 
@@ -223,9 +238,9 @@
 | `l0-spatial` | bvh / grid | `index.js`（rbush 包装）+ `grid.js`（均匀网格） | **2/2** |
 | `l0-history` | snapshot | `snapshot.js` | **1/1** |
 | `l1-lod` | levels / pick | — | 0/2 |
-| `l1-profile` | profile / section | — | 0/2 |
+| `l1-profile` | lanes / section | `lanes.js` + `section.js` | **2/2** |
 | `l1-derive` | caps / overlap | — | 0/2 |
-| `l1-style` | resolve / width | — | 0/2 |
+| `l1-style` | resolve / width | `width.js` | 1/2 |
 | `l1-layout` | text / road-label | — | 0/2 |
 | `l2-scene` | types / build / sort / cull / decorate | `types.js`（+ 临时 `fake-build.js`） | 1/5 |
 | `l3-backend` | canvas / svg / bitmap | `canvas.js` | 1/3 |
@@ -246,6 +261,7 @@
   `l1-*` / `l2-scene` / `l4-hit` / `l5-*` 要等波次 2 接线（弧长要按 revision 缓存；`offset.js` 带 clipper-lib，
   接线时用动态 import 控体积）
 - `l0-geom/view.js` 与 `main.js` 里 30 行的临时 `fitView` 暂时并存（波次 2 把 `main.js` 换成 view.js 后删掉临时件）
-- 7 条 road-lab 断言 PENDING：等 `l1-style/width`、`l0-geom/simplify`（**实现已就绪，但 `tools/*` 不在可动范围，断言未接线**）、`l1-derive/caps`、`l1-derive/overlap`、`l1-profile`、`l5-commands`
-- `road-lab-zones.mjs` 的 `profileTotalWidth()` 是临时代码（等 `l1-profile`；`elements.js` 的特殊用地表已删除、改调 `catalog.js`）
+- 5 条 road-lab 断言 PENDING：等 `l0-geom/simplify`（**实现已就绪，但断言接线留到波次 2**）、`l1-derive/caps`、`l1-derive/overlap`、`l5-commands`
+  （2026-12-02：A 区 casing 宽、E 区车道组合已由 `l1-style/width` + `l1-profile/section` 的真实实现接管，从 PENDING 转 PASS）
+- `road-lab-zones.mjs` 的 `profileTotalWidth()` **已删除**（D12：总宽由 `count × width + separator` 派生，`section.js` 是唯一算法）
 - 仓库里 `neo/` 尚未 git 提交

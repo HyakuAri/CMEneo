@@ -192,6 +192,125 @@ export function nearestPoint(points, x, y) {
 }
 
 /* ============================================================
+ * 法线偏移（决策 D12 用）
+ * ============================================================ */
+
+/**
+ * 走向的**右手侧**单位法线。
+ * 世界 y 轴向下（与屏幕同向），所以 `(dx,dy)` 的右手侧 = `(-dy, dx)`：
+ * 朝 +x 走时右手侧指向 +y（屏幕上就是"下方"）。
+ * @param {number} dx @param {number} dy
+ * @returns {{x:number, y:number}}
+ */
+function rightNormal(dx, dy) {
+  const len = Math.hypot(dx, dy)
+  if (!(len > EPS)) return { x: 0, y: 0 }
+  return { x: -dy / len, y: dx / len }
+}
+
+/**
+ * **开放 / 闭合折线的法线偏移**（决策 D12 的"平行线"求法）。
+ *
+ * `distance > 0` 偏移到走向的**右手侧**，`< 0` 到左手侧。这是纯几何，不带任何道路语义。
+ *
+ * ── 为什么手写而不是用 `offset.js`（规则 2 的判定）────────────────
+ * `offset.js` 包的是 Clipper：它的 `offsetRings` / `strokePath` 只吃**闭合多边形**、
+ * 输出是"外扩后的多边形环"，用于区域描边和 casing 求交；本函数要的是**开放折线逐顶点平移**
+ * （输入 n 个点、输出 n 个点，保持点序与点数，便于回填 stride 7 的手柄与 z）。
+ * 为了这个引 129 kB 的 Clipper 是反向优化。规则 2 的"必须用库"清单是布尔/索引/简化/偏移——
+ * 其中"偏移"指**多边形外扩**，那是 `offset.js` 的职责，不是这里的。
+ *
+ * ── 尖角怎么处理（miter）──────────────────────────────────────
+ * 逐顶点沿「前后两段法线的角平分线」平移，长度 `d / cos(φ/2)`（φ = 转角），
+ * 这样两条边到原折线的距离都恰好是 `|d|`。转角越尖 `1/cos` 越大，超过 `miterLimit` 时
+ * **夹到 miterLimit**（等价于 bevel 的兜底），避免尖角甩出一根长刺。
+ * 完全折返（180°）时角平分线长度发散，退回用后一段的法线。
+ *
+ * @param {Array<{x:number, y:number}>} points
+ * @param {number} distance 有符号偏移量（与坐标同单位）
+ * @param {{closed?:boolean, miterLimit?:number}} [options]
+ *        `closed=true` 时数组是**不含重复首点**的环（n 个顶点 / n 条边）
+ * @returns {Array<{x:number, y:number}>} 与输入等长的新数组
+ */
+export function offsetPolyline(points, distance, options = {}) {
+  if (!Array.isArray(points) || points.length < 2) return []
+  const d = Number(distance)
+  if (!Number.isFinite(d)) return points.map(copyPoint)
+  if (d === 0) return points.map(copyPoint)
+
+  const n = points.length
+  const closed = options.closed === true
+  const miterLimit = options.miterLimit > 0 ? options.miterLimit : 2
+
+  // 每段的单位方向（零长段记 null，取邻段时跳过）
+  const segDir = []
+  const segCount = closed ? n : n - 1
+  for (let i = 0; i < segCount; i++) {
+    const a = points[i]
+    const b = points[(i + 1) % n]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    segDir.push(Math.hypot(dx, dy) > EPS ? { x: dx, y: dy } : null)
+  }
+
+  /** 从 segIndex 起按 step 找最近的非退化段 */
+  const findDir = (segIndex, step) => {
+    let k = segIndex
+    for (let guard = 0; guard < segCount; guard++) {
+      if (k < 0 || k >= segCount) {
+        if (!closed) return null
+        k = (k + segCount) % segCount
+      }
+      if (segDir[k]) return segDir[k]
+      k += step
+    }
+    return null
+  }
+
+  const out = []
+  for (let i = 0; i < n; i++) {
+    // 顶点 i 的入边 = 段 i-1，出边 = 段 i
+    const inSeg = closed ? (i - 1 + segCount) % segCount : i - 1
+    const outSeg = i
+    const dIn = inSeg >= 0 ? findDir(inSeg, -1) : null
+    const dOut = outSeg < segCount ? findDir(outSeg, 1) : null
+
+    const nIn = dIn ? rightNormal(dIn.x, dIn.y) : null
+    const nOut = dOut ? rightNormal(dOut.x, dOut.y) : null
+
+    let mx
+    let my
+    if (nIn && nOut) {
+      const sx = nIn.x + nOut.x
+      const sy = nIn.y + nOut.y
+      const sl = Math.hypot(sx, sy)
+      if (sl > EPS) {
+        mx = sx / sl
+        my = sy / sl
+        const cos = mx * nIn.x + my * nIn.y // = cos(φ/2)
+        const scale = cos > EPS ? Math.min(1 / cos, miterLimit) : miterLimit
+        mx *= scale
+        my *= scale
+      } else {
+        // 180° 折返：角平分线退化，用后一段的法线（不做尖刺）
+        mx = nOut.x
+        my = nOut.y
+      }
+    } else if (nIn || nOut) {
+      const nn = nIn || nOut
+      mx = nn.x
+      my = nn.y
+    } else {
+      mx = 0
+      my = 0
+    }
+
+    out.push({ x: points[i].x + mx * d, y: points[i].y + my * d })
+  }
+  return out
+}
+
+/* ============================================================
  * Liang-Barsky 裁剪
  * ============================================================ */
 

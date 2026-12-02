@@ -98,7 +98,9 @@ export function buildDenseProject(spec = {}) {
       closed: false,
       z: 0,
       category,
-      profile: null,
+      // 决策 D12：一条带子（迁移期口径），总宽 = style.width
+      lanes: { count: 1, divided: false, separator: 0 },
+      attach: { start: null, end: null },
       style: { ...STYLES[category] },
       styleRanges: [],
       spans: [],
@@ -115,7 +117,7 @@ export function buildDenseProject(spec = {}) {
   }
 
   return {
-    version: 3,
+    version: 4,
     crs: { type: 'local', scale: 1 },
     extent: { width: extent, height: extent },
     roads: out,

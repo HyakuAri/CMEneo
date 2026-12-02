@@ -7,6 +7,7 @@ import {
   REGION_TYPES,
   ROAD_CATEGORIES,
   catalogStats,
+  defaultLanes,
   railPreset,
   regionSpec,
   roadCategory,
@@ -24,6 +25,11 @@ describe('道路类别', () => {
       expect(c.fill).toMatch(/^#[0-9A-F]{6}$/i)
       expect(c.stroke).toMatch(/^#[0-9A-F]{6}$/i)
       expect(typeof c.name).toBe('string')
+      // 决策 D12：每个类别都带一份合法的缺省 lanes
+      expect(c.lanes.count).toBeGreaterThanOrEqual(1)
+      expect(Number.isInteger(c.lanes.count)).toBe(true)
+      expect(typeof c.lanes.divided).toBe('boolean')
+      expect(c.lanes.separator).toBeGreaterThanOrEqual(0)
     }
   })
 
@@ -33,10 +39,43 @@ describe('道路类别', () => {
   })
 
   it('roadCategory：查得到用查到的，未知回落 secondary', () => {
-    expect(roadCategory('expressway').width).toBe(16)
+    // D12 起 width 是**单车道**宽，不再是整条路宽
+    expect(roadCategory('expressway').width).toBe(3.25)
     expect(roadCategory('secondary')).toEqual(roadCategory(DEFAULT_ROAD_CATEGORY))
     expect(roadCategory('nonsense')).toEqual(roadCategory(DEFAULT_ROAD_CATEGORY))
     expect(roadCategory(undefined).id).toBe(DEFAULT_ROAD_CATEGORY)
+  })
+
+  it('D12 · 12.9：每个类别的总宽 = count × width + separator（且与 D12 之前的目录逐行相等）', () => {
+    // 旧目录的总宽快照（D12 之前 catalog 里写的就是这个数）。换模型后必须逐行对得上，
+    // 否则既有地图会突然变胖变瘦 —— 这是 12.9 那张表的可执行版本。
+    const legacyTotal = {
+      expressway: 16,
+      trunk: 14,
+      primary: 12,
+      secondary: 8,
+      tertiary: 6,
+      residential: 5,
+      living: 4,
+      service: 3,
+      branch: 4,
+      ramp: 4,
+      pedestrian: 2,
+      cycleway: 2,
+      track: 2,
+      steps: 2,
+    }
+    for (const c of ROAD_CATEGORIES) {
+      const total = c.lanes.count * c.width + (c.lanes.divided ? c.lanes.separator : 0)
+      expect(total).toBeCloseTo(legacyTotal[c.id], 10)
+    }
+  })
+
+  it('D12：defaultLanes() 返回拷贝，改它不会污染目录', () => {
+    const a = defaultLanes('expressway')
+    a.count = 99
+    expect(defaultLanes('expressway').count).toBe(4)
+    expect(roadCategory('expressway').lanes.count).toBe(4)
   })
 })
 

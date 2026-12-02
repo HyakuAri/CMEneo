@@ -1,18 +1,19 @@
 /**
  * l0-model · Project 定义与存档迁移（第 4.1 / 4.9 / 5.1 节）
  *
- * 本模块只做一件事：**把任何版本的存档归一化成当前版本（v3）**。
+ * 本模块只做一件事：**把任何版本的存档归一化成当前版本（v4）**。
  * 不做渲染、不碰 DOM、不做样式解析（那是 l1-style 的事），可以纯 node 跑测试。
  *
  * 文件分工（同模块三文件，守住单文件 ≤600 行）：
  * - `schema.js`   ← 你在这里：顶层流程 + 版本 + 公开 API + 统计
  * - `elements.js` ← 一类要素一个归一化函数（Road/Region/Rail/Poi/Text/Style/Basemap）
- * - `normalize.js`← 与类型无关的零件（stride 迁移、区间样式、id 续号、顶层字段）
+ * - `normalize.js`← 与类型无关的零件（stride 迁移、区间样式、车道、id 续号、顶层字段）
  *
  * ── 版本 ────────────────────────────────────────────────────────
  * | v1 | 旧工程存档：`preset/width/fill/stroke` 平铺、`nodeStyles`、stride 3/5 |
  * | v2 | neo 第一版：`category` + `style{}` + `styleRanges[]` + `nameCustom`   |
- * | v3 | neo 断面版：v2 + `profile` + `spans`（第 4.7 节）                     |
+ * | v3 | neo 断面版：v2 + `profile` + `spans`（**已废弃**，`profile` 由 D12 删除）|
+ * | v4 | neo 车道版：`lanes{count,divided,separator}` + `attach`（决策 D12）    |
  *
  * ── 迁移原则 ────────────────────────────────────────────────────
  * 1. **不丢数据**：认不出的字段原样留着，只补不删。唯一例外是无法渲染且无语义的空文字注记
@@ -21,10 +22,10 @@
  *    （时间戳由 store 保存时写入）；id 生成按"现存最大编号 +1"续号。
  * 3. **就地迁移**：`migrate()` 直接归一化传入对象并返回它，避免 200 万节点存档二次拷贝
  *    （第 11.2 节：10 万节点载入 ≤2 s）。传入的必须是刚 `JSON.parse` 的临时对象。
- * 4. **不自动升级道路**：`profile` 缺省恒为 `null`，只有用户主动应用断面预设才变对象
- *    （第 4.9.3 节：自动升级会改变已有地图外观）。
+ * 4. **不自动升级道路**：`lanes` 缺省恒为「一条车道、不分离、无隔离带」，
+ *    只有用户主动改样式才变多车道（第 4.9.3 节：自动升级会改变已有地图外观）。
  *
- * 旧存档迁移后的行为：每条路都是 `profile: null`，走"普通路"分支，像素级一致（第 4.9.2 节）。
+ * 旧存档迁移后的行为：每条路都是 1 条车道、总宽 = `style.width`，像素级一致（第 4.9.2 节 / D12 · 12.7）。
  */
 
 import { createStats, log } from '../debug.js'
@@ -52,8 +53,8 @@ import {
 
 export { REGION_TYPES }
 
-/** 当前存档版本 */
-export const PROJECT_VERSION = 3
+/** 当前存档版本（v4 = 车道版，决策 D12） */
+export const PROJECT_VERSION = 4
 
 /** 顶层数组以外的必补字段（顺序即迁移顺序） */
 const ID_ARRAYS = ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps']
@@ -174,7 +175,8 @@ export function migrate(raw) {
  * @returns {{
  *   version:number, roads:number, regions:number, rails:number, pois:number, texts:number,
  *   styles:number, basemaps:number, poiIcons:number, nodes:number, hidden:number, locked:number,
- *   closed:number, profileRoads:number, spans:number, styleRanges:number, regionPieces:number,
+ *   closed:number, dividedRoads:number, separatorRoads:number, laneTotal:number, attachedEnds:number,
+ *   spans:number, styleRanges:number, regionPieces:number,
  *   regionHoles:number, degenerate:number
  * }}
  */
@@ -190,7 +192,10 @@ export function projectStats(project) {
   let closed = 0
   let hidden = 0
   let locked = 0
-  let profileRoads = 0
+  let dividedRoads = 0
+  let separatorRoads = 0
+  let laneTotal = 0
+  let attachedEnds = 0
   let spans = 0
   let styleRanges = 0
   let regionPieces = 0
@@ -203,7 +208,11 @@ export function projectStats(project) {
     if (r.closed) closed += 1
     if (r.visible === false) hidden += 1
     if (r.locked) locked += 1
-    if (r.profile) profileRoads += 1
+    if (r.lanes?.divided) dividedRoads += 1
+    if (Number(r.lanes?.separator) > 0) separatorRoads += 1
+    laneTotal += Number(r.lanes?.count) || 0
+    if (r.attach?.start) attachedEnds += 1
+    if (r.attach?.end) attachedEnds += 1
     spans += Array.isArray(r.spans) ? r.spans.length : 0
     styleRanges += Array.isArray(r.styleRanges) ? r.styleRanges.length : 0
   }
@@ -250,7 +259,10 @@ export function projectStats(project) {
     hidden,
     locked,
     closed,
-    profileRoads,
+    dividedRoads,
+    separatorRoads,
+    laneTotal,
+    attachedEnds,
     spans,
     styleRanges,
     regionPieces,

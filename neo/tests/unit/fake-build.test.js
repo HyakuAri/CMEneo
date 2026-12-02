@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { migrate } from '../../src/l0-model/schema.js'
 import { buildFakeScene, edgeWidth, projectBounds } from '../../src/l2-scene/fake-build.js'
+import { scaledWidth } from '../../src/l1-style/width.js'
 import { createCanvasBackend } from '../../src/l3-backend/canvas.js'
 
 import empty from '../fixtures/001-empty.json'
@@ -62,13 +63,25 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
     expect(keys(scene)).toEqual(['casing:road_1:0', 'surface:road_1:0'])
   })
 
-  it('casing 宽度 = 路面宽 + 2 × edge（第 5.4 节钳制）', () => {
-    const scene = buildFakeScene(load('002-single-road'), makeView())
+  it('casing 宽度 = 路面宽 + 2 × edge（第 5.4 节钳制；宽度先过 D4 曲线）', () => {
+    const view = makeView()
+    const scene = buildFakeScene(load('002-single-road'), view)
     const [casing, surface] = scene.items
     expect(edgeWidth(8)).toBeCloseTo(1.44, 12) // 8 × 0.18
-    expect(surface.style.width).toBe(8)
-    expect(casing.style.width).toBeCloseTo(8 + 2 * 1.44, 12)
+    // 决策 D4：参考宽度 8 px 在 scale=100（10% 缩放）下 = 8 × (100/200)^0.5
+    const surfacePx = scaledWidth(8, view)
+    expect(surfacePx).toBeCloseTo(8 * Math.SQRT1_2, 10)
+    expect(surface.style.width).toBeCloseTo(surfacePx, 10)
+    expect(casing.style.width).toBeCloseTo(surfacePx + 2 * edgeWidth(surfacePx), 10)
     expect(casing.style.lineCap).toBe('round') // 断头 round（第 8 章 H 区）
+  })
+
+  it('D4：20% 缩放（scale=200）下参考宽度 1:1，100% 缩放放大 √5', () => {
+    const at20 = buildFakeScene(load('002-single-road'), makeView({ scale: 200 }))
+    expect(at20.items[1].style.width).toBeCloseTo(8, 10)
+    expect(scaledWidth(8, { scale: 1000 })).toBeCloseTo(8 * Math.sqrt(5), 10)
+    expect(scaledWidth(1, { scale: 5 })).toBeCloseTo(0.6, 10) // 下界钳制
+    expect(scaledWidth(1000, { scale: 1000 })).toBe(64) // 上界钳制
   })
 
   it('edge 钳制在 [0.25, 4]', () => {

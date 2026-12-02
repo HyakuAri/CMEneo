@@ -350,7 +350,7 @@ Canvas 下 textPath 要自己实现：沿路径逐字 `fillText` + `rotate`。
 | ➕7 | **重叠区精确求交** | `geometry/road-overlap-regions.js:44` |
 | ➕8 | **edge 钳制** `min(4px, max(0.25, 屏宽×0.18))` | `render/road-width.js` |
 | ➕9 | **paintClass 分层**（9 带 × 3 结构 × level） | `geometry/paint-order.js` |
-| ➕10 | **断面声明（smart roads）** —— 见 4.7，**这是地基不是功能** | `smart-roads/geometry/cross-section.js`、`model/profile.js` |
+| ➕10 | **车道模型（双向 = 两段独立道路 + 隔离带）** —— 见 4.7 / D12，**这是地基不是功能** | 思路参考 `smart-roads/`，实现见 `l1-profile/lanes.js` + `section.js` |
 
 **圆弧的边界**：只在两处需要"真圆弧"——**环岛**（必须真圆）和**道岔**（半径是参数）。
 其余曲线用贝塞尔（90° 内误差 < 0.03%，视觉不可见）。**圆弧不替代贝塞尔，是追加段类型。**
@@ -484,7 +484,7 @@ Canvas 下 textPath 要自己实现：沿路径逐字 `fillText` + `rotate`。
 | 圆弧 | 无（全贝塞尔） | 真圆弧段 | **补圆弧**（环岛/道岔） | ➕ OFMP 有，旧工程缺 |
 | 图层 | 自动分类 12 组 | 349 类平铺 | **自动分类** | 旧工程更好 |
 | 区域描边 | 常态无描边 | 一直有 casing | **无描边** | 风格目标 |
-| 复合道路 | 无 | 剖面派生 band | **断面前置（M1）** | 不是"后期做"，是地基；见 4.7 / 6.5.1 |
+| 复合道路 | 无 | 剖面派生 band | **车道模型前置**（M1） | 不是"后期做"，是地基；见 4.7 / 6.5.1 / D12 |
 | 撤销 | 快照 | 快照 + diff | **快照** | 简单可靠 |
 
 **原则**：
@@ -533,7 +533,7 @@ neo/
     ├── l0-spatial/           ← bvh（用 rbush 包装）/ grid
     ├── l0-history/           ← snapshot
     ├── l1-lod/               ← levels / pick
-    ├── l1-profile/           ← ★ profile / section：断面声明 → bands 展开
+    ├── l1-profile/           ← ★ lanes / section：车道参数校验 → 两条车行道的绘制规格
     ├── l1-derive/            ← caps（端帽）/ overlap（重叠求交）
     ├── l1-style/             ← resolve / width
     ├── l1-layout/            ← text / road-label
@@ -731,124 +731,80 @@ points = [x1,y1,z1,ix1,iy1,ox1,oy1, x2,y2,z2,ix2,iy2,ox2,oy2, ...]
 
 旧格式迁移：stride 3 → 手柄 = 坐标；stride 5 → 入向 = 坐标、出向 = 旧手柄。
 
-## 4.7 ★ Profile：断面声明（本项目的核心模型）
+## 4.7 ★ 车道模型：中线 + 车道数 + 隔离带（本项目的核心模型）
 
-> **这一节是整个工程的地基。** 参考 OFMP 的 smart-roads（`_ref/ofmp-main/.../src/smart-roads/`，32 文件 5,201 行）。
-> 用户判断："这才是合理的，是决定程序精髓的东西。"
+> **权威口径在 [`决策记录.md`](决策记录.md) 的 D12**（本节只是摘要，冲突时以 D12 为准）。
+> ⚠ 2026-12-02：原来这一章写的是 OFMP smart-roads 的「断面声明 → 展开 N 条 band」，
+> **已被 D12 整体取代**（`profile` / `Band` 从数据格式删除）。参考实现换成：
+> **一条路 = 中线 + 总车道数 + 单车道宽 + 隔离带**。
 
 ### 4.7.1 为什么它是地基，不是一个功能
 
-| | 传统模型（旧工程） | 断面模型（neo） |
+| | 传统模型（旧工程） | 车道模型（neo） |
 |---|---|---|
-| 一条路是 | 中心线 + 一个宽度 → 一个色块 | 中心线 + **一份断面声明** → N 条物理条带 |
-| 分向车道 | 画两条线，手动对齐 | 断面里有两段，自动分开 |
-| 辅路 | 再画一条线 | 断面外边加一段 |
-| 改左右行 | 重画 | 交换两段绑定，**坐标不动** |
-| 匝道分流 | 单独画一条 | 断面在分流处"分叉" |
-| 宽度渐变 | 逐节点改 | 断面参数沿中线插值 |
+| 一条路是 | 中心线 + 一个宽度 → 一个色块 | 中心线 + **车道数 + 隔离带** → 1 或 2 段独立道路 |
+| 双向 | 画两条线，手动对齐 | 一条中线，两个车行道自动分开 |
+| 改左右行 | 重画 | 只交换两条车行道的方向绑定，**坐标一个不动** |
+| 宽度渐变 | 逐节点改 | 车道参数沿中线插值 |
 
-**差别不是功能多少，是"路"这个词的定义**：
+**差别不是功能多少，是"路"这个词的定义**：路不再是一条固定宽度的带子，
+而是"**几条车道 + 中间要不要隔开**"这组参数。分向、变宽、接头全部落在这组参数上。
 
-- 前者 = 画一个带子 → 每个特性都是特例，都要单独写代码
-- 后者 = 一个横断面沿中线扫掠 → 分向、辅路、方向、匝道、渐变**全部是同一机制的不同参数**
-
-旧工程做不出匝道和方向，不是渲染能力不够，是**模型里没有"断面"这个维度**。
-
-### 4.7.2 Profile 字段（用户语义，不是展开值）
-
-> **⚠ 2026-12-01 决策 D2**：`sidewalk` / `cycle` **已取消**；band 数改为 **1 / 1 / 2 / 4**
-> （oneway 1、undivided 1、divided 2、每条辅路 +1）。下面这段 typedef 保留原样仅作历史记录，
-> 生效版本见 `docs/决策记录.md` D2。
+### 4.7.2 数据（存盘）
 
 ```js
-/**
- * @typedef {Object} Profile
- * @property {'oneway'|'undivided'|'divided'} mode
- * @property {number} carriagewayWidth       // 单车道宽（m）
- * @property {number} lanesPerDirection      // 单向车道数
- * @property {number} medianWidth            // 中央分隔带（m），仅 divided
- * @property {{left:Side, right:Side}} sides
- * @property {{left:boolean, right:boolean, width:number}} sidewalk
- * @property {{left:boolean, right:boolean, width:number}} cycle
- *
- * @typedef {Object} Side
- * @property {boolean} enabled
- * @property {number} width
- * @property {number} gap
- * @property {string} type      // 辅路的 category
- */
+Road.style = { width, fill, stroke }        // width = 单车道宽 + 呼吸宽度（参考 px @20% 缩放）
+Road.lanes = { count, divided, separator }  // count = 总车道数；separator = 隔离带（参考 px）
+Road.attach = { start, end }                // 单行道接到哪条车行道（{road, side}）
 ```
 
-**存 `lanesPerDirection × carriagewayWidth`，不存 `forwardWidth/backwardWidth`**。
+派生量（**不存盘**）：`total = count × width + (divided ? separator : 0)`。
+详细展开公式、钳制规则、接头语义见 **D12 · 12.1 / 12.2 / 12.5 / 12.6**。
 
-理由：OFMP 存展开值，改车道数时要同步改两个字段，容易不一致。存用户语义，**只有一个真相**。
+### 4.7.3 渲染：两段独立道路
 
-### 4.7.3 展开规则（运行时计算，不存盘）
-
-> **⚠ 2026-12-01 决策 D2：下面这段「恒出 forward + backward 两条」的公式已作废。**
-> 生效规则：`oneway` 1 条、`undivided` 1 条（中间画黄线，不拆 band）、`divided` 2 条、每条辅路 +1；
-> 人行道 / 自行车道不再有 band。中央分隔带是两条车行道之间的**几何留白**，不是一条 band。
-
-```js
-const laneWidth = lanesPerDirection * carriagewayWidth        // 单向总宽
-const median = mode === 'divided' ? medianWidth : 0
-
-band.forward  = { offset: +(median + laneWidth) / 2, width: laneWidth, direction: 'yes' }
-band.backward = { offset: -(median + laneWidth) / 2, width: laneWidth, direction: '-1' }
-
-// 辅路从主路外缘再往外
-const edge = median / 2 + laneWidth
-band.side_R = { offset: +(edge + gap + sideWidth / 2), width: sideWidth, direction: 'yes' }
-band.side_L = { offset: -(edge + gap + sideWidth / 2), width: sideWidth, direction: '-1' }
-
-// 人行道 / 自行车道同理，继续往外叠
+```
+divided = false          divided = true
+  ┌──────────┐            ┌────────┐   ┌────────┐
+  │  路面    │            │  路面  │   │  路面  │   ← 每段各有 casing + surface
+  └──────────┘            └────────┘   └────────┘
+  1 casing + 1 surface    2 casing + 2 surface   ↑ 缝：透明，透出底图
 ```
 
-**正负号按 `drivingSide` 翻转**（右行国家右手边是 forward）。参考 OFMP `cross-section.js:17-43`。
+- **隔离带不画任何东西**（不是"叠一层背景色"），缝里是底图；
+- **结构（桥/隧/地面）永远是整条路的属性**，两条车行道一起是桥，不允许单边；（D12 · 12.3）
+- 变宽处切段描线 + 圆头帽（凸弧），切段时必须**所有 casing → 所有 surface 分两遍画**。
 
-**总宽 = 各段求和，只读**，用户不直接输入。
+### 4.7.4 谁能用多车道 / 隔离带
 
-**每条 band 生成 2 个 `DrawItem`**（casing + surface），`key` 用 `casing:road_2:forward` / `surface:road_2:forward`。
-所以一条断面路的绘制单元数 = `bands.length × 2`，普通路 = 2。
+`canBeDivided(category)`（原 `smartRoadAllowed`）—— 对 `expressway / trunk / primary / secondary / tertiary` 为真。
+小路（residential / service / living）不做隔离带。**但它是"建议"，不是硬拦**：
+D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
 
-### 4.7.4 band 不存盘
+### 4.7.5 预设与实例
 
-`bands` 每次从 profile 生成，理由：
-
-1. 改 profile 自动重算，不需要维护一致性
-2. 数据小：一条双向八车道大道 = 一条中线 + 一个 profile
-3. 只有"物化编辑某条车道"才需落盘 —— **第一期不做**
-
-### 4.7.5 谁能用断面
-
-`smartRoadAllowed(category)` —— 只对 `motorway / trunk / primary / secondary / tertiary` 启用（OFMP `profile.js:30`）。
-
-小路（residential / service / living）就是 `profile: null` 的普通路。**不要给所有路都套断面**。
-
-### 4.7.6 预设与实例
-
-`profile` 存在**每条路上**（实例级）。预设只是"上次用的默认值"，不是外键。
+`lanes` 存在**每条路上**（实例级）。预设只是"上次用的默认值"，不是外键。
 
 **理由**：地图数据不该在打开文件时因为预设变了而变形。
-
-（这一条是用户确认的 B 策略：改预设 → 只有之后新画的路用新预设。）
+（用户确认的 B 策略：改预设 → 只有之后新画的路用新预设。）
 
 ## 4.8 完整 JSON 示例
 
 ```jsonc
 {
-  "version": 3,
+  "version": 4,
   "crs": { "type": "local", "scale": 1 },
   "extent": { "width": 15, "height": 15 },
 
   "roads": [
     {
-      // ① 普通路：profile 为 null，行为与旧版完全一致
+      // ① 普通路：一条带子（count=1、不分离），行为与旧版完全一致
       "id": "road_1",
       "points": [0,0,0,0,0,0,0,  0.5,0,0,0.5,0,0.5,0],
       "closed": false,
       "category": "secondary",
-      "profile": null,
+      "lanes": { "count": 1, "divided": false, "separator": 0 },
+      "attach": { "start": null, "end": null },
       "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 8 },
       "styleRanges": [],
       "spans": [],
@@ -860,24 +816,14 @@ band.side_L = { offset: -(edge + gap + sideWidth / 2), width: sideWidth, directi
       "locked": false
     },
     {
-      // ② 断面路：双向 4 车道 + 双侧辅路 + 两侧人行道
+      // ② 分离路：双向 4 车道 + 2px 隔离带（= 两段独立道路，中间透明缝）
       "id": "road_2",
       "points": [2,2,0,2,2,2,2,  8,2,0,8,2,8,2],
       "closed": false,
       "category": "primary",
-      "profile": {
-        "mode": "divided",
-        "carriagewayWidth": 3.5,
-        "lanesPerDirection": 2,
-        "medianWidth": 2,
-        "sides": {
-          "left":  { "enabled": true, "width": 7, "gap": 0, "type": "secondary" },
-          "right": { "enabled": true, "width": 7, "gap": 0, "type": "secondary" }
-        },
-        "sidewalk": { "left": true, "right": true, "width": 1.5 },
-        "cycle":    { "left": false, "right": false, "width": 2 }
-      },
-      "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 30 },
+      "lanes": { "count": 4, "divided": true, "separator": 2 },
+      "attach": { "start": null, "end": null },
+      "style": { "fill": "#FFFFFF", "stroke": "#BBC3BF", "width": 2.5 },
       "styleRanges": [],
       "spans": [
         { "from": 3, "to": 12, "kind": "bridge", "level": 1 }
@@ -895,13 +841,16 @@ band.side_L = { offset: -(edge + gap + sideWidth / 2), width: sideWidth, directi
 
 **字段说明**：
 
-| 字段 | 普通路 | 断面路 |
+| 字段 | 普通路（一条带子） | 分离路（两段独立） |
 |---|---|---|
-| `profile` | `null` | 对象 |
-| `style.width` | 实际宽度 | 总宽（只读缓存，可缺省） |
-| `styleRanges` | 区间样式覆盖 | 同 |
-| `spans` | 结构区段 | 同 |
-| `oneway` | 直接用 | **忽略**（由 profile 的 band 方向决定） |
+| `lanes.count` | 总车道数 | 总车道数（`divided` 时强制 ≥ 2） |
+| `lanes.divided` | `false` | `true` |
+| `lanes.separator` | `0`（写了也会被忽略并告警） | 隔离带宽度（参考 px @20% 缩放） |
+| `style.width` | **单车道宽**（含呼吸），不是总宽 | 同 |
+| 总宽 | `count × width` | `count × width + separator`（**派生，不存**） |
+| 绘制单元 | 2（casing + surface） | 4（两条车行道各 2） |
+| `spans` / `level` / `structure` | 整条路 | **整条路**（两条车行道永远同结构） |
+| `oneway` | 决定方向 | **忽略**（方向由 `drivingSide` + 左右车行道决定，见 D12 · 12.4） |
 
 ## 4.9 旧数据迁移
 
@@ -910,37 +859,41 @@ band.side_L = { offset: -(edge + gap + sideWidth / 2), width: sideWidth, directi
 | 旧字段 | 新字段 | 处理 |
 |---|---|---|
 | `preset` | `category` | 重命名 |
-| `width` | `style.width` | 搬进 style |
+| `width` | `style.width` | 搬进 style（语义按 D12 变成"单车道宽"） |
 | `fill` / `stroke` | `style.fill` / `style.stroke` | 搬进 style |
 | `nodeStyles[i]` | `styleRanges` | 合并连续相同项，见 2.4.5 |
 | `z`（道路级） | `z` | 保留，段级排序用 |
 | `points`（节点 z） | `points` | **不变** |
 | `closed` | `closed` | 不变 |
-| — | `profile: null` | **新增，缺省 null** |
+| `profile`（v3） | — | **丢弃**（D12 · 12.7：它存物理米，与参考 px 不可换算） |
+| — | `lanes: {count:1, divided:false, separator:0}` | **新增**（一条带子，总宽 = `style.width`） |
+| — | `attach: {start:null, end:null}` | **新增** |
 | — | `spans: []` | **新增，缺省空** |
 | — | `nameCustom` | 由 `name` 非空推导 |
 
 ### 4.9.2 迁移后的行为
 
-**旧存档打开后，每条路都是 `profile: null`，走"普通路"分支，像素级一致。** 一行数据都不用改。
+**旧存档打开后，每条路都是「1 条车道、不分离」，`style.width` 当成单车道宽用，
+总宽仍等于原来的 `style.width` —— 像素级一致。** 一行数据都不用改。
 
 ### 4.9.3 不会自动升级
 
-只有用户主动点断面预设，`profile` 才从 `null` 变对象。
+只有用户主动改车道参数（点预设 / 调车道数），`lanes` 才从「1 条车道」变成多车道。
 
 **不自动升级**：自动升级会改变已有地图外观，用户没要求。
 
 ### 4.9.4 能降级
 
-`profile: null` 时，`style.width` 取原断面总宽，视觉上从分离式变回一条带子。
+把 `divided` 改回 `false`，`lanes` 退回一条带子，`style.width` 按原单车道宽画 —— 视觉上从"两条独立道路"变回一条。
 
 ### 4.9.5 ⚠️ 不可逆的信息损失（必须写进文档）
 
-如果用两条独立的线画了双向大道，它们是两条 `profile: null` 的普通路。**无法自动识别成"应该是一个断面"。**
+如果用两条独立的线画了双向大道，它们是两条各自 `lanes.count = 1` 的普通路。
+**无法自动识别成"应该是一条分隔路"。**
 
-只能：手动选中一条 → 应用断面 → 删掉另一条。
+只能：手动把一条改成 `count=4 / divided=true`，删掉另一条。
 
-**"两条线"和"一条线 + 断面"在数据上没有对应关系。** 这是早期设计的代价，不可逆。
+**"两条线"和"一条线 + 车道参数"在数据上没有对应关系。** 这是早期设计的代价，不可逆。
 
 ---
 
@@ -1075,43 +1028,34 @@ band.side_L = { offset: -(edge + gap + sideWidth / 2), width: sideWidth, directi
 |---|---|
 | 桥梁/隧道/地面区段 | 选路 → 指定两位置 → 该段写进 `spans`，渲染进入不同平面 |
 | 升高降低 | PageUp/PageDown 改选中节点 z；**段级生效，负 Z 有效** |
-| 断面道路 | 见 6.5.1（原"复合道路与辅路"升级） |
+| 车道与分隔 | 见 6.5.1（原"断面道路"） |
 
-### 6.5.1 断面道路（smart roads）★ 核心
+### 6.5.1 车道与分隔（★ 核心，权威口径见 D12）
 
-**定义与数据见 4.7 / 4.8。这一节只写验收与分期。**
+**定义与数据见 4.7 / 4.8。这一节只写验收。**
 
 | 项 | 验收 |
 |---|---|
-| 断面预设 | 至少 5 个：单车道 / 双向 2 车道 / 双向 4 车道+分隔 / 主干+双侧辅路 / 高速+双侧辅路 |
-| 应用断面 | 选中路 → 点预设 → `profile` 落库 → 立即重绘；是一条命令，可撤销 |
-| 分向车道 | `divided` 生成两条 band，中间 median，各带正确 `oneway` 方向 |
-| 方向箭头 | 按 band 的 `direction` 画 oneway 箭头 |
-| 辅路 | `sides.left/right` 开关；外缘偏移 = `median/2 + laneWidth + gap + sideWidth/2` |
-| ~~人行道 / 自行车道~~ | **⚠ 决策 D2：取消，不作为 band** |
-| 改左右行 | 只交换 band 绑定，**坐标一个不动** |
-| 降级 | `profile: null`，宽度取总宽 |
-| 普通路不受影响 | `profile: null` 的路与旧版像素一致 |
+| 车道预设 | 至少 5 个：单行道 / 双向单车道 / 双向 4 车道+隔离带 / 双向 6 车道 / 奇数 3 车道（2+1） |
+| 应用车道 | 选中路 → 点预设 → `lanes` 落库 → 立即重绘；是一条命令，可撤销 |
+| 分离路 = 两段独立道路 | `divided=true` 产出 **4 个绘制单元**（2 casing + 2 surface），**不是**一条带子加一条盖线 |
+| 隔离带 | **不画任何东西**：缝是透明的，透出底图（D12 · 12.3） |
+| 方向箭头 | 分离路按 `drivingSide` 给左右车行道各一个方向；非分离路看 `oneway` |
+| 改左右行 | 只交换两条车行道的方向绑定，**坐标一个不动** |
+| 降级 | `divided` 改回 `false`，退回一条带子 |
+| 普通路不受影响 | `count=1` 的路与旧版像素一致 |
+| 结构 | `spans` / `level` / `structure` 永远是**整条路**的，两条车行道一起桥/一起地面，**不允许单边** |
+| 接头 | 单行道接分离路：`attach.side` 决定落到哪条车行道；偏移量 `sep/2 + 车行道宽/2` 不存盘 |
 
 **输入设计原则**（具体布局留给实现，此处只定原则）：
 
 1. **预设优先** —— 90% 的情况点一个卡片就够
-2. **能推导的不问** —— 车道数/分隔宽由 `category` 决定（motorway → 4 车道 + 2m median）
-3. **暴露的参数少于数据字段** —— 参考 OFMP：`mainWidth` 对外一个，`forwardWidth/backwardWidth` 留在内部（`road-controls.js:47`）
-4. **视觉反馈 = 画布上标出 band 边界** —— 不提供拖拽（后期）
-5. **高级编辑器独立** —— 需要精调时打开一个横截面视图，分段可拖；**不在主界面堆 13 个字段**（OFMP 的教训）
+2. **能推导的不问** —— 车道数/隔离带默认由 `category` 决定（见 `catalog.js` 的 `lanes`）
+3. **暴露的参数少于数据字段** —— 用户只调「车道数 / 要不要隔离带 / 隔离带多宽」，总宽是派生的
+4. **视觉反馈 = 通道上标出两条车行道的边界** —— 不提供拖拽（后期）
+5. **不在主界面堆字段** —— 需要精调时再开独立面板（OFMP 的教训）
 
-**分期**：
-
-| 阶段 | 内容 | 预估 |
-|---|---|---|
-| M1 | `mode: oneway/undivided/divided` + lane + median + 分向 band + 自动方向 + 预设 | ~600 行 |
-| M2 | 图形化断面编辑器 | ~400 行 |
-| M3 | 辅路 / 人行道 / 自行车道 | ~500 行 |
-| M4 | 局部分离（某一段才分离） | ~400 行 |
-| M5 | 物化编辑（点中某条 band 单独改） | ~500 行 |
-
-**M1 + M2 = 精髓的 80%**（约 1,000 行）。M4/M5 是 OFMP 那 5,201 行里最贵的部分（软成员 reflow + detach），**可以永远不做**——只要接受"不能单独编辑某一条车道"。
+**分期**：见 D12 · 12.13（第一期 = `lanes` 数据 + 绘制规格 + 变宽分段；`attach` 的编辑工具排第二期）。
 
 ## 6.6 道路专项
 
@@ -1280,8 +1224,8 @@ L4 仍可能压线。总览贴预渲染位图：
 │ A 直线   │ B 曲线   │ C 弧线   │
 │ 宽窄/端点│ 贝塞尔S │ 圆弧/环岛│
 ├──────────┼──────────┼──────────┤
-│ D 交汇   │ E 断面   │ F 立交   │
-│ 十字T斜Y │ 分级6种  │ 桥/隧穿插│
+│ D 交汇   │ E 车道   │ F 立交   │
+│ 十字T斜Y │ 5 种组合 │ 桥/隧穿插│
 ├──────────┼──────────┼──────────┤
 │ G 分支   │ H 端点   │ I 混合   │
 │ 匝道分流 │ 断头/续接│ 综合压力 │
@@ -1294,7 +1238,7 @@ L4 仍可能压线。总览贴预渲染位图：
 | **B 曲线** | S 形贝塞尔（4 节点双手柄） | 采样点与解析解误差 <1e-6；简化后最大偏差 ≤ 阈值 |
 | **C 弧线** | 半圆弧 + 环岛（整圆+4 接入） | ~~半径误差 <1e-6~~ **⚠ D3：改判「贝塞尔拟合误差 ≤ 0.3 m」**；环岛与 4 条接入**共享同一节点** |
 | **D 交汇** | 十字 / T 型 / 45° 斜交 / Y 型 | 每种共享节点数=1；进入内部端 `cap=butt`；无双重描边 |
-| **E 断面** | 单/双向2/双向4+median/主干+辅路/高速+双侧辅路（**人行道已取消，D2**） | band 数=**1/1/2/4**；**外缘距离=计算值**；`direction` 正确 |
+| **E 车道** | 单行道 / 双向单车道 / 双向 4 车道+隔离带 / 双向 6 车道 / **奇数 3 车道（2+1）** | `total = count×w + sep`；偶数车道 `cwL = cwR`、奇数 `cwL − cwR = w`；`delta = (cwR−cwL)/2`；分离路 = **4 个绘制单元** |
 | **F 立交** | 桥跨地面（z=+5）/ 隧道穿地面（z=−5） | 重叠区挖空；**桥下无露边**；跨层 casing 不外溢 |
 | **G 分支** | 匝道 30° 分出 / 并入 | 分流点共享节点；匝道起点 `cap=butt`；**无圆头凸起** |
 | **H 端点** | 断头 / 两条端点相接 / 闭合环路 | 断头 round；相接合并成一条；闭合首尾同点 |
@@ -1304,12 +1248,13 @@ L4 仍可能压线。总览贴预渲染位图：
 
 ```js
 // ① 结构断言（数据）
-assert(scene.items.filter(i => i.key.includes('road_5')).length === 2)
+assert(scene.items.filter(i => i.key.startsWith('casing:road_5')).length === 2)  // 分离路两条车行道
 assert(sharedNodeCount(project, ['road_1','road_2']) === 1)
 
-// ② 几何断言（不变量）
-assert(Math.abs(bands[0].offset - bands[1].offset) === median + laneWidth)  // 对称
-assert(bandOuterEdge(road) === totalWidth / 2)                             // 外缘
+// ② 几何断言（不变量）—— 决策 D12
+assert(section.total === section.count * width + (divided ? separator : 0))
+assert(Math.abs(section.delta - (section.cwR - section.cwL) / 2) < 1e-12)   // 奇数车道才偏离中线
+assert(Math.abs(L.offset) + section.sep / 2 + L.width / 2 === 0)            // 内沿贴住隔离带
 
 // ③ 视觉断言（像素回归，只在改渲染时跑）
 assert(pixelDiff(render(project), golden['D-cross']) < 0.1%)
@@ -1340,7 +1285,7 @@ export function buildRoadLab() {
 | 几何 | 不变量断言全绿 | 自动 |
 | **视觉** | 每个缩放级别截图，人工过 | **你** |
 
-第三层不能省。数据全对但看起来怪，说明模型缺了东西——比如"断面正确但路口看起来还是断的"。
+第三层不能省。数据全对但看起来怪，说明模型缺了东西——比如"车道数对但路口看起来还是断的"。
 
 ## 波次 1（五条线并行）
 
@@ -1498,7 +1443,7 @@ export function buildRoadLab() {
 | `LOD` | 细节层级，0 最精细、4 最简 |
 | `casing` | 描边层 |
 | `surface` | 路面层 |
-| `band` | 复合道路的一条物理条带 |
+| `carriageway` | 车行道：分离路里的一条（左或右），**渲染时是一段独立道路** |
 | `stride 7` | 节点数组每 7 个数一个节点 |
 | 环地址 | `{ringIndex, holeIndexOf}`，定位主块/副块/洞 |
 | zoneRank | 区域同 z 时的稳定排序序号 |

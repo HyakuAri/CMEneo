@@ -106,6 +106,10 @@ function flatten(nodes) {
  * 道路工厂
  * ============================================================ */
 
+/**
+ * 单条车道的缺省宽度（= 存档里的 `style.width`，决策 D12：**单车道宽**，不是总宽）。
+ * 只在不显式传 `width` 时兜底；总宽永远由 `count × width + separator` 派生。
+ */
 const PALETTE = {
   expressway: { fill: '#F9D6A4', stroke: '#EFB577', width: 16 },
   primary: { fill: '#FBEDC0', stroke: '#F7CF91', width: 12 },
@@ -113,31 +117,17 @@ const PALETTE = {
   branch: { fill: '#FFFFFF', stroke: '#BBC3BF', width: 4 },
 }
 
-/**
- * 断面总宽（**只读缓存**，第 4.8 节允许 style.width 缺省）。
- * 口径（决策 D2）：oneway 一条车行道、undivided 一条双向车行道、divided 两条 + 中央分隔带；
- * 每条辅路一条带子。**人行道 / 自行车道已取消**，不参与总宽。
- * TODO 波次 1：`l1-profile` 接手后删除本函数。
- */
-export function profileTotalWidth(profile) {
-  if (!profile) return 0
-  const lane = profile.lanesPerDirection * profile.carriagewayWidth
-  const median = profile.mode === 'divided' ? profile.medianWidth : 0
-  let half = profile.mode === 'oneway' ? lane / 2 : median / 2 + lane
-  for (const side of [profile.sides?.left, profile.sides?.right]) {
-    if (side?.enabled) half = Math.max(half, median / 2 + lane + side.gap + side.width)
-  }
-  return round6(2 * half)
-}
+/** 缺省车道：一条带子、不分离、无隔离带（与 `l0-model/normalize` 的 DEFAULT_LANES 一致） */
+const SINGLE = Object.freeze({ count: 1, divided: false, separator: 0 })
 
 function makeRoad({
   id,
   nodes,
   category = 'secondary',
   width,
+  lanes = null,
   z = 0,
   closed = false,
-  profile = null,
   spans = [],
   level = 0,
   structure = 'ground',
@@ -145,15 +135,18 @@ function makeRoad({
   nameCustom = false,
 }) {
   const base = PALETTE[category] ?? PALETTE.secondary
+  const lane = lanes ?? { ...SINGLE }
   return {
     id,
     points: flatten(nodes),
     closed,
     z,
     category,
-    profile,
+    // 决策 D12：style.width 是**单车道宽**；没给 lanes 时按一条带子算，总宽仍等于 width
+    lanes: { count: lane.count, divided: lane.divided, separator: lane.separator },
+    attach: { start: null, end: null },
     style: {
-      width: width ?? (profile ? profileTotalWidth(profile) : base.width),
+      width: width ?? base.width,
       fill: base.fill,
       stroke: base.stroke,
     },
@@ -306,54 +299,29 @@ function zoneD() {
 }
 
 /**
- * E 断面：5 种 profile（band 展开是波次 1 的事，这里先把声明落库）。
- * 口径见决策 D2：oneway 1 / undivided 1 / divided 2 / 每条辅路 +1，**没有人行道、自行车道**。
+ * E 车道：5 种车道组合（决策 D12 取代了 D2 的 profile/band）。
+ *
+ * 覆盖：单行道 / 双向单车道不分隔 / 双向 4 车道带隔离带 / 双向 6 车道 / **奇数 3 车道（2+1）**。
+ * 每条都只存「单车道宽 + 车道数 + 是否分离 + 隔离带」，总宽是派生量。
  */
 function zoneE() {
   const { ox, oy } = cell(1, 1)
-  const mk = (mode, lanes, carri, median, extra = {}) => ({
-    mode,
-    carriagewayWidth: carri,
-    lanesPerDirection: lanes,
-    medianWidth: median,
-    sides: {
-      left: { enabled: false, width: 7, gap: 0, type: 'secondary' },
-      right: { enabled: false, width: 7, gap: 0, type: 'secondary' },
-      ...(extra.sides ?? {}),
-    },
-  })
+  /** [id, category, 单车道宽, lanes] */
   const specs = [
-    ['labE_oneway', 'branch', mk('oneway', 1, 3.5, 0)],
-    ['labE_2lane', 'secondary', mk('undivided', 1, 3.5, 0)],
-    ['labE_4lane', 'primary', mk('divided', 2, 3.5, 2)],
-    [
-      'labE_withside',
-      'primary',
-      mk('divided', 2, 3.5, 2, {
-        sides: {
-          left: { enabled: true, width: 7, gap: 0, type: 'secondary' },
-          right: { enabled: true, width: 7, gap: 0, type: 'secondary' },
-        },
-      }),
-    ],
-    [
-      'labE_highway',
-      'expressway',
-      mk('divided', 2, 3.75, 2, {
-        sides: {
-          left: { enabled: true, width: 7, gap: 0, type: 'secondary' },
-          right: { enabled: true, width: 7, gap: 0, type: 'secondary' },
-        },
-      }),
-    ],
+    ['labE_oneway', 'branch', 4.0, { count: 1, divided: false, separator: 0 }],
+    ['labE_2lane', 'secondary', 4.0, { count: 2, divided: false, separator: 0 }],
+    ['labE_4lane', 'primary', 2.5, { count: 4, divided: true, separator: 2 }],
+    ['labE_6lane', 'expressway', 3.25, { count: 6, divided: true, separator: 3 }],
+    ['labE_odd', 'tertiary', 3.0, { count: 3, divided: true, separator: 2 }],
   ]
-  return specs.map(([id, category, profile], i) =>
+  return specs.map(([id, category, width, lanes], i) =>
     makeRoad({
       id,
       category,
-      profile,
+      width,
+      lanes,
       nodes: [corner(ox + 0.3, oy + 0.5 + i * 0.58), corner(ox + 3.0, oy + 0.5 + i * 0.58)],
-      name: `E ${profile.mode}/${profile.lanesPerDirection}车道`,
+      name: `E ${lanes.count}道${lanes.divided ? '/分离' : ''}`,
       nameCustom: true,
     }),
   )
@@ -537,7 +505,7 @@ export function buildRoadLab({ stress = 1, fillerRoads = I_FILLERS } = {}) {
     ...zoneI(stress, fillerRoads),
   ]
   return {
-    version: 3,
+    version: 4,
     crs: { type: 'local', scale: 1 },
     extent: { width: LAB_SIZE, height: LAB_SIZE },
     roads,

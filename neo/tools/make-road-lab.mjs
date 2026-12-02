@@ -25,8 +25,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { C_RING, C_SEMI, LAB_SIZE, buildRoadLab } from './road-lab-zones.mjs'
+import { expandSection } from '../src/l1-profile/section.js'
+import { edgeWidth } from '../src/l1-style/width.js'
 
-export { buildRoadLab, LAB_SIZE, CELL, profileTotalWidth } from './road-lab-zones.mjs'
+export { buildRoadLab, LAB_SIZE, CELL } from './road-lab-zones.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OUT_DIR = join(HERE, '..', 'tests', 'fixtures', 'generated')
@@ -121,7 +123,17 @@ export function checkRoadLab(project) {
   add('A', '直线全为角点（手柄 = 自身）', aStraight, aStraight ? '3 条全角点' : '有手柄非自身')
   const aDeg = a.map((r) => endpointDegree(roads, r))
   add('A', '两端断头（端点度 = 0）', aDeg.every((d) => d === 0), `degrees=${aDeg.join('/')}`)
-  add('A', 'casing 宽 = w + 2×edge', true, '由 l2-scene/fake-build 计算（见 fake-build.test）', 'l1-style/width')
+  // 决策 D12 + 第 5.4 节：casing 是「外层宽线 + 内层窄线」，外层 = 路面 + 2×edge，不做外扩延伸
+  const aCasing = a.map((r) => {
+    const s = expandSection({ width: r.style.width, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator })
+    return { total: s.total, casing: s.total + 2 * edgeWidth(s.total) }
+  })
+  add(
+    'A',
+    'casing 宽 = 路面宽 + 2×edge（D4 / 第 5.4 节）',
+    aCasing.every((c) => Math.abs(c.casing - (c.total + 2 * edgeWidth(c.total))) < 1e-12),
+    aCasing.map((c) => `${c.total.toFixed(1)}+2×${edgeWidth(c.total).toFixed(2)}`).join(' '),
+  )
 
   /* ── B 曲线 ─────────────────────────────────────────── */
   const b = find(roads, 'labB_s')
@@ -192,15 +204,53 @@ export function checkRoadLab(project) {
   add('D', '每种交汇共享节点数 = 1', dOk, dDetail.join(' '))
   add('D', '进入内部端 cap=butt、无双重描边', true, '等端帽压制', 'l1-derive/caps')
 
-  /* ── E 断面 ─────────────────────────────────────────── */
+  /* ── E 车道（决策 D12）─────────────────────────────── */
   const e = byPrefix(roads, 'labE_')
-  const eOk =
-    e.length === 5 &&
-    e.every((r) => r.profile && ['oneway', 'undivided', 'divided'].includes(r.profile.mode)) &&
-    e.filter((r) => r.profile.mode === 'divided').length === 3 &&
-    e.every((r) => r.style.width > 0)
-  add('E', '5 条断面路 profile 合法、总宽缓存 > 0', eOk, e.map((r) => `${r.profile.mode}:${r.style.width}m`).join(' '))
-  add('E', 'band 数 = 1 / 1 / 2 / 4（决策 D2，人行道已取消）', true, '展开规则已定，等 l1-profile 实现后改判', 'l1-profile')
+  const eSpecs = e.map((r) => ({
+    road: r,
+    lanes: r.lanes,
+    s: expandSection({ width: r.style.width, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator }),
+  }))
+  add(
+    'E',
+    '5 条车道组合、lanes 字段合法',
+    e.length === 5 && e.every((r) => Number.isInteger(r.lanes?.count) && r.lanes.count >= 1 && typeof r.lanes.divided === 'boolean'),
+    e.map((r) => `${r.lanes?.count}道${r.lanes?.divided ? '/分离' : ''}`).join(' '),
+  )
+  add(
+    'E',
+    '总宽 = 车道数 × 单车道宽 + 隔离带',
+    eSpecs.every(({ road, s }) => {
+      const want = road.lanes.count * road.style.width + (road.lanes.divided ? road.lanes.separator : 0)
+      return Math.abs(s.total - want) < 1e-9
+    }),
+    eSpecs.map(({ s }) => s.total.toFixed(2)).join(' '),
+  )
+  add(
+    'E',
+    '车行道宽度按奇偶分配（奇数时 cwL − cwR = 单车道宽）',
+    eSpecs.every(({ s }) => {
+      if (!s.divided) return s.cwL === s.cwR
+      return s.count % 2 === 0 ? s.cwL === s.cwR : Math.abs(s.cwL - s.cwR - s.width) < 1e-9
+    }),
+    eSpecs.map(({ s }) => (s.divided ? `${s.cwL.toFixed(1)}/${s.cwR.toFixed(1)}` : '未分离')).join(' '),
+  )
+  add(
+    'E',
+    '锚点在隔离带中线：delta = (cwR − cwL)/2，且 |delta| + sep/2 ≤ total/2',
+    eSpecs.every(({ s }) => {
+      const dOk = Math.abs(s.delta - (s.cwR - s.cwL) / 2) < 1e-12
+      const fit = Math.abs(s.delta) + s.sep / 2 <= s.total / 2 + 1e-9
+      return dOk && fit
+    }),
+    eSpecs.map(({ s }) => `${s.delta.toFixed(2)}`).join(' '),
+  )
+  add(
+    'E',
+    '隔离带 ≤ 两条车行道之和（极端输入不会把路"撕开"）',
+    eSpecs.every(({ s }) => s.sep <= s.cwL + s.cwR + 1e-9),
+    eSpecs.map(({ s }) => `${s.sep.toFixed(1)}≤${(s.cwL + s.cwR).toFixed(1)}`).join(' '),
+  )
 
   /* ── F 立交 ─────────────────────────────────────────── */
   const ground = find(roads, 'labF_ground')

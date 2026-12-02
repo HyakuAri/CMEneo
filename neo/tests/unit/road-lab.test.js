@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { LAB_SIZE, buildRoadLab, checkRoadLab, profileTotalWidth } from '../../tools/make-road-lab.mjs'
+import { LAB_SIZE, buildRoadLab, checkRoadLab } from '../../tools/make-road-lab.mjs'
 import { migrate, projectStats, validate } from '../../src/l0-model/schema.js'
+import { expandSection } from '../../src/l1-profile/section.js'
 import { buildFakeScene } from '../../src/l2-scene/fake-build.js'
 import { createCanvasBackend } from '../../src/l3-backend/canvas.js'
 
@@ -36,20 +37,22 @@ describe('road-lab：断言全绿（第 8 章"三层判定"的第一、二层）
     expect(failed).toBe(0)
   })
 
-  it('pending 只有依赖波次 1 的那几条（不会悄悄多出来）', () => {
+  it('pending 只有依赖后续波次的那几条（不会悄悄多出来）', () => {
     const pendingNames = results.filter((r) => r.pending).map((r) => `${r.zone}/${r.name}`)
     expect(pendingNames.sort()).toEqual(
       [
-        'A/casing 宽 = w + 2×edge',
+        // B 区：simplify 已实现，但 tools 里的断言接线留到波次 2
         'B/简化后最大偏差 ≤ 阈值',
+        // 端帽压制（坑 7 / 坑 9）在 l1-derive，属 C 线后续批次
         'D/进入内部端 cap=butt、无双重描边',
-        'E/band 数 = 1 / 1 / 2 / 4（决策 D2，人行道已取消）',
         'F/重叠区挖空、桥下无露边',
         'G/匝道起点 cap=butt（无圆头凸起）',
+        // 合并命令在 l5-commands（E 线）
         'H/相接合并成一条（命令语义）',
       ].sort(),
     )
-    expect(pending).toBe(7)
+    // D12 之后 A 区（casing 宽）与 E 区（车道组合）已由真实实现接管，不再 PENDING
+    expect(pending).toBe(5)
   })
 
   it('F 区跨层顺序：隧道整条 < 地面路整条 < 桥整条（覆盖包括 casing）', () => {
@@ -128,7 +131,7 @@ describe('road-lab：可复现与数据契约', () => {
     expect(buildRoadLab()).toEqual(buildRoadLab())
   })
 
-  it('生成物能过 validate 并直接 migrate（v3 幂等）', () => {
+  it('生成物能过 validate 并直接 migrate（当前版本幂等）', () => {
     const p = buildRoadLab()
     expect(validate(p)).toBe(true)
     const before = structuredClone(p)
@@ -145,34 +148,55 @@ describe('road-lab：可复现与数据契约', () => {
     expect(buildRoadLab().roads.length).toBeGreaterThanOrEqual(200)
   })
 
-  it('断面总宽缓存（只读，波次 1 由 l1-profile 接管）', () => {
-    const mk = (mode, lanes, carri, median) => ({
-      mode,
-      carriagewayWidth: carri,
-      lanesPerDirection: lanes,
-      medianWidth: median,
-      sides: { left: { enabled: false, width: 7, gap: 0 }, right: { enabled: false, width: 7, gap: 0 } },
-    })
-    expect(profileTotalWidth(mk('oneway', 1, 3.5, 0))).toBe(3.5)
-    expect(profileTotalWidth(mk('undivided', 1, 3.5, 0))).toBe(7)
-    expect(profileTotalWidth(mk('divided', 2, 3.5, 2))).toBe(16)
-    expect(profileTotalWidth(null)).toBe(0)
-    // 决策 D2：人行道 / 自行车道已取消，即使数据里带着也不许计入
-    const withWalk = { ...mk('divided', 2, 3.5, 2), sidewalk: { left: true, right: true, width: 1.5 }, cycle: { left: true, right: true, width: 2 } }
-    expect(profileTotalWidth(withWalk)).toBe(16)
+  it('E 区 5 条车道组合的总宽与奇偶分配（D12 取代 D2 的 band 计数）', () => {
+    const roads = buildRoadLab().roads.filter((r) => r.id.startsWith('labE_'))
+    expect(roads).toHaveLength(5)
+    const byId = Object.fromEntries(roads.map((r) => [r.id, r]))
+    const total = (id) => {
+      const r = byId[id]
+      return r.lanes.count * r.style.width + (r.lanes.divided ? r.lanes.separator : 0)
+    }
+    expect(total('labE_oneway')).toBeCloseTo(4, 10) // 1 道 × 4
+    expect(total('labE_2lane')).toBeCloseTo(8, 10) // 2 道 × 4（不分隔）
+    expect(total('labE_4lane')).toBeCloseTo(12, 10) // 4 × 2.5 + 2
+    expect(total('labE_6lane')).toBeCloseTo(22.5, 10) // 6 × 3.25 + 3
+    expect(total('labE_odd')).toBeCloseTo(11, 10) // 3 × 3 + 2
+
+    // 奇数 3 车道：左侧 2 条、右侧 1 条 → cwL − cwR = 单车道宽
+    const odd = byId.labE_odd
+    const s = expandSection({ width: odd.style.width, count: odd.lanes.count, divided: odd.lanes.divided, separator: odd.lanes.separator })
+    expect(s.cwL).toBeCloseTo(6, 10)
+    expect(s.cwR).toBeCloseTo(3, 10)
+    expect(s.delta).toBeCloseTo(-1.5, 10)
   })
 })
 
 describe('road-lab：能画（端到端）', () => {
-  it('239 条路 -> items = 2×路数 + 铁路 1，draw call 数一致', () => {
+  it('items = 每条车行道 2 个单元（casing + surface）+ 铁路 1，draw call 数一致', () => {
     const project = migrate(buildRoadLab())
     const view = { scale: 60, baseX: 5, baseY: 5, offsetX: 500, offsetY: 500, width: 1000, height: 1000, dpr: 1 }
     const scene = buildFakeScene(project, view)
     const stats = createCanvasBackend({ canvas: fakeCanvas() }).render(scene)
-    expect(scene.items.length).toBe(project.roads.length * 2 + project.rails.length)
+    // 决策 D12 · 12.3：分离路是**两段独立道路**，各 1 casing + 1 surface（不是一条带子 + 一条盖线）
+    const divided = project.roads.filter((r) => r.lanes.divided).length
+    expect(divided).toBe(3) // E 区的 4 车道 / 6 车道 / 奇数 3 车道
+    const expected = project.roads.length * 2 + divided * 2 + project.rails.length
+    expect(scene.items.length).toBe(expected)
     expect(stats.items).toBe(scene.items.length)
     expect(stats.drawCalls).toBe(scene.items.length)
     expect(stats.skipped).toBe(0)
     expect(projectStats(project).nodes).toBeGreaterThan(400)
+  })
+
+  it('分离路的 key 用 :L / :R 区分两条车行道，未分离路沿用 :0', () => {
+    const project = migrate(buildRoadLab())
+    const view = { scale: 60, baseX: 5, baseY: 5, offsetX: 500, offsetY: 500, width: 1000, height: 1000, dpr: 1 }
+    const keys = buildFakeScene(project, view).items.map((i) => i.key)
+    for (const side of ['L', 'R']) {
+      expect(keys).toContain(`casing:labE_4lane:${side}`)
+      expect(keys).toContain(`surface:labE_4lane:${side}`)
+    }
+    expect(keys).toContain('casing:labE_2lane:0')
+    expect(keys.filter((k) => k.startsWith('casing:labE_4lane')).length).toBe(2)
   })
 })

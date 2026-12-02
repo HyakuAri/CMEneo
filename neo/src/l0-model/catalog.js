@@ -2,9 +2,22 @@
  * l0-model · 类别目录（道路 / 铁路 / 用地预设的**唯一权威**）
  *
  * 这里只有数据与查表函数，没有任何渲染逻辑：
- * - 道路：14 个类别（`width` 是决策 D4 的**参考宽度**：20% 缩放下的 CSS px；`minZoom` 低于就不画）；
+ * - 道路：14 个类别（`width` 是决策 D4 的**单车道参考宽度**：20% 缩放下的 CSS px，含两侧呼吸宽度；
+ *   `lanes` 是决策 D12 的缺省车道数 / 隔离带）；
  * - 铁路：3 个预设（rail / metro / air）；
  * - 用地：3 个基础类型（land / green / water）+ 12 个特殊预设（楼盘 / 景区 / 医院 / 商场 / 学校 …）。
+ *
+ * ── `width` 的语义（决策 D12 起）─────────────────────────────
+ * **不是整条路的宽度，是一条车道 + 两侧呼吸的宽度**。整条路的总宽是派生量：
+ * ```
+ * total = count × width + (divided ? separator : 0)
+ * ```
+ * 这套值的定法见 `docs/决策记录.md` D12 · 12.9：**按"总宽与 D12 之前的目录逐行相等"倒推**，
+ * 目的是既有的地图不会因为换模型而突然变胖变瘦。
+ *
+ * ⚠ 已知不物理：`service` / `branch` / `ramp` 的"单车道"（3–4 px）比 `primary` 的（2.5 px）还宽。
+ * 这是"参考 px 制图"的必然结果——D4 起宽度就是**观感量，不是物理量**
+ * （20% 缩放下 3.5 m 车道只有 0.7 px）。要物理一致就得接受视觉层级被打平，本表选了保观感。
  *
  * ── 为什么手写目录而不是引库（规则 2）──────────────────────────
  * 这是**本项目的美术与语义数据**，没有可用的现成库；参考旧工程 4 个道路预设与 5 个用地预设
@@ -23,27 +36,30 @@ export const DEFAULT_ROAD_CATEGORY = 'secondary'
 
 /**
  * 道路类别。
- * - `width`：决策 D4 的参考宽度（20% 缩放下的 CSS px），实际宽度按 `w × (缩放/0.2)^0.5` 钳制；
+ * - `width`：决策 D4 的**单车道**参考宽度（20% 缩放下的 CSS px，含呼吸宽度）；
+ *   实际渲染宽度按 `w × (缩放/0.2)^0.5` 钳制到 [0.6, 64]（见 `l1-style/width`）；
  * - `fill` / `stroke`：路面 / 描边色；
  * - `minZoom`：低于这个缩放不画（与 LOD 一起解决性能）；
- * - `smart`：是否允许断面（第 4.7.5 节：只对 motorway / trunk / primary / secondary / tertiary）。
- * @type {Array<{id:string, name:string, width:number, fill:string, stroke:string, minZoom:number, smart:boolean}>}
+ * - `lanes`：决策 D12 的缺省车道参数（`{count, divided, separator}`，单位都是参考 px）；
+ * - `dividable`：该类别**允许**出现隔离带与多车道（原先叫 `smart`，含义已改为"带分离的双向"）。
+ * @type {Array<{id:string, name:string, width:number, fill:string, stroke:string, minZoom:number,
+ *               lanes:{count:number, divided:boolean, separator:number}, dividable:boolean}>}
  */
 export const ROAD_CATEGORIES = [
-  { id: 'expressway', name: '快速路', width: 16, fill: '#F9D6A4', stroke: '#EFB577', minZoom: 0, smart: true },
-  { id: 'trunk', name: '主干路', width: 14, fill: '#FBEDC0', stroke: '#F7CF91', minZoom: 0, smart: true },
-  { id: 'primary', name: '次干路', width: 12, fill: '#FBEDC0', stroke: '#F7CF91', minZoom: 0.02, smart: true },
-  { id: 'secondary', name: '支路', width: 8, fill: '#FFFFFF', stroke: '#BBC3BF', minZoom: 0.05, smart: true },
-  { id: 'tertiary', name: '街巷', width: 6, fill: '#FFFFFF', stroke: '#C9CFCB', minZoom: 0.1, smart: true },
-  { id: 'residential', name: '居住区路', width: 5, fill: '#FFFFFF', stroke: '#D3D8D4', minZoom: 0.15, smart: false },
-  { id: 'living', name: '生活性道路', width: 4, fill: '#FFFFFF', stroke: '#D3D8D4', minZoom: 0.2, smart: false },
-  { id: 'service', name: '内部道路', width: 3, fill: '#FFFFFF', stroke: '#DDE1DE', minZoom: 0.25, smart: false },
-  { id: 'branch', name: '匝道', width: 4, fill: '#FFFFFF', stroke: '#BBC3BF', minZoom: 0.25, smart: false },
-  { id: 'ramp', name: '接入道', width: 4, fill: '#FBEDC0', stroke: '#F7CF91', minZoom: 0.2, smart: false },
-  { id: 'pedestrian', name: '步行道', width: 2, fill: '#F7F7F5', stroke: '#C9CFCB', minZoom: 0.4, smart: false },
-  { id: 'cycleway', name: '非机动车道', width: 2, fill: '#EAF6FB', stroke: '#9FC3D6', minZoom: 0.4, smart: false },
-  { id: 'track', name: '土路', width: 2, fill: '#FFFFFF', stroke: '#C9CFCB', minZoom: 0.5, smart: false },
-  { id: 'steps', name: '阶梯', width: 2, fill: '#FFFFFF', stroke: '#B9BFBB', minZoom: 0.5, smart: false },
+  { id: 'expressway', name: '快速路', width: 3.25, fill: '#F9D6A4', stroke: '#EFB577', minZoom: 0, dividable: true, lanes: { count: 4, divided: true, separator: 3 } },
+  { id: 'trunk', name: '主干路', width: 3.0, fill: '#FBEDC0', stroke: '#F7CF91', minZoom: 0, dividable: true, lanes: { count: 4, divided: true, separator: 2 } },
+  { id: 'primary', name: '次干路', width: 2.5, fill: '#FBEDC0', stroke: '#F7CF91', minZoom: 0.02, dividable: true, lanes: { count: 4, divided: true, separator: 2 } },
+  { id: 'secondary', name: '支路', width: 4.0, fill: '#FFFFFF', stroke: '#BBC3BF', minZoom: 0.05, dividable: true, lanes: { count: 2, divided: false, separator: 0 } },
+  { id: 'tertiary', name: '街巷', width: 3.0, fill: '#FFFFFF', stroke: '#C9CFCB', minZoom: 0.1, dividable: true, lanes: { count: 2, divided: false, separator: 0 } },
+  { id: 'residential', name: '居住区路', width: 2.5, fill: '#FFFFFF', stroke: '#D3D8D4', minZoom: 0.15, dividable: false, lanes: { count: 2, divided: false, separator: 0 } },
+  { id: 'living', name: '生活性道路', width: 2.0, fill: '#FFFFFF', stroke: '#D3D8D4', minZoom: 0.2, dividable: false, lanes: { count: 2, divided: false, separator: 0 } },
+  { id: 'service', name: '内部道路', width: 3.0, fill: '#FFFFFF', stroke: '#DDE1DE', minZoom: 0.25, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
+  { id: 'branch', name: '匝道', width: 4.0, fill: '#FFFFFF', stroke: '#BBC3BF', minZoom: 0.25, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
+  { id: 'ramp', name: '接入道', width: 4.0, fill: '#FBEDC0', stroke: '#F7CF91', minZoom: 0.2, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
+  { id: 'pedestrian', name: '步行道', width: 2.0, fill: '#F7F7F5', stroke: '#C9CFCB', minZoom: 0.4, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
+  { id: 'cycleway', name: '非机动车道', width: 2.0, fill: '#EAF6FB', stroke: '#9FC3D6', minZoom: 0.4, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
+  { id: 'track', name: '土路', width: 2.0, fill: '#FFFFFF', stroke: '#C9CFCB', minZoom: 0.5, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
+  { id: 'steps', name: '阶梯', width: 2.0, fill: '#FFFFFF', stroke: '#B9BFBB', minZoom: 0.5, dividable: false, lanes: { count: 1, divided: false, separator: 0 } },
 ]
 
 /** 道路类别索引（id → 条目） */
@@ -94,12 +110,22 @@ export const LAND_USE_PRESETS = {
 }
 
 /**
- * 查道路类别（未知 id 回落到 `secondary`，并保持 id 原样？—— 不：回落到缺省条目，id 用缺省类别）。
+ * 查道路类别（未知 id 回落到 `secondary`）。
  * @param {string} id
- * @returns {{id:string, name:string, width:number, fill:string, stroke:string, minZoom:number, smart:boolean}}
+ * @returns {{id:string, name:string, width:number, fill:string, stroke:string, minZoom:number,
+ *            lanes:{count:number, divided:boolean, separator:number}, dividable:boolean}}
  */
 export function roadCategory(id) {
   return ROAD_BY_ID.get(String(id)) ?? ROAD_BY_ID.get(DEFAULT_ROAD_CATEGORY)
+}
+
+/**
+ * 某类别的缺省车道参数（拷贝，调用方可以改）。
+ * @param {string} id
+ * @returns {{count:number, divided:boolean, separator:number}}
+ */
+export function defaultLanes(id) {
+  return { ...roadCategory(id).lanes }
 }
 
 /**
@@ -112,14 +138,25 @@ export function railPreset(id) {
 }
 
 /**
- * 类别是否允许断面（第 4.7.5 节；`motorway` 是 `expressway` 的同义写法，两套都认）。
+ * 该类别是否**允许**出现隔离带（= 原先的 `smartRoadAllowed`，含义在 D12 里改成"带分离的双向"）。
+ * `motorway` 是 `expressway` 的同义写法，两套都认。
+ * @param {string} category
+ * @returns {boolean}
+ */
+export function canBeDivided(category) {
+  const id = String(category)
+  if (id === 'motorway') return true
+  return !!ROAD_BY_ID.get(id)?.dividable
+}
+
+/**
+ * @deprecated 决策 D12 起语义已改为"允许带隔离带的多车道"，新代码用 {@link canBeDivided}。
+ * 保留这个名字只为不打断既有调用方与测试。
  * @param {string} category
  * @returns {boolean}
  */
 export function smartRoadAllowed(category) {
-  const id = String(category)
-  if (id === 'motorway') return true
-  return !!ROAD_BY_ID.get(id)?.smart
+  return canBeDivided(category)
 }
 
 /**

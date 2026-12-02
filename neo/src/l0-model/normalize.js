@@ -152,6 +152,123 @@ export function syncNodeZ(points, z) {
   for (let k = 2; k < points.length; k += STRIDE) points[k] = roundCoord(z)
 }
 
+/* ── 车道（决策 D12）────────────────────────────────────────── */
+
+/** 单车道参考宽度的钳制区间（参考 px @20% 缩放；渲染时还要走 D4 曲线再钳一次） */
+export const LANE_MIN_REF_PX = 0.6
+export const LANE_MAX_REF_PX = 64
+
+/** 缺省车道：一条车道、不分离、无隔离带（= 旧工程的一条带子，像素级一致） */
+export const DEFAULT_LANES = Object.freeze({ count: 1, divided: false, separator: 0 })
+
+/**
+ * 车道数与隔离带的归一化 + **逐分量钳制**（D12 · 12.5）。
+ *
+ * 为什么必须逐分量钳、不能只钳总宽：`width=3.5, count=2, separator=1e6` 时，
+ * 只钳总宽会让隔离带比整条路还宽，两条车行道被背景色整个盖掉——画面就是"路断开了"。
+ *
+ * **全部是告警，不拒绝建数据**：用户明确要保留"现实里不可能但你可以画"的能力。
+ * 告警码写进 `warnings`（纯函数可测）并计入 `stats`（规则 4 的可观测数据）。
+ *
+ * @param {unknown} raw 存档里的 `road.lanes`（可以是 undefined / 脏数据）
+ * @param {{width?:number, stats?:{count:(k:string,n?:number)=>unknown}}} [options]
+ *        `width` = 道路的单车道参考宽（缺省按 1 算，只影响 `separator` 的上限）
+ * @returns {{count:number, divided:boolean, separator:number, warnings:string[]}}
+ */
+export function normalizeLanes(raw, options = {}) {
+  const stats = options.stats
+  const warnings = []
+  const warn = (code) => {
+    warnings.push(code)
+    stats?.count(code)
+  }
+
+  // 完全没有 lanes = 旧数据/普通路，静默给缺省值（不告警，否则每辆旧车都会叫）
+  if (!isObj(raw)) return { ...DEFAULT_LANES, warnings }
+
+  let count = Math.trunc(num(raw.count, 1))
+  if (!Number.isFinite(count) || count < 1) {
+    count = 1
+    warn('lanesCountClamped')
+  }
+
+  const divided = raw.divided === true
+
+  // divided 但车道数不足 2：lanesR = floor(count/2) 会变成 0 → 右车行道宽 0 → 渲出一条零宽描线
+  if (divided && count < 2) {
+    count = 2
+    warn('lanesCountForcedTwo')
+  }
+
+  let separator = num(raw.separator, 0)
+  if (!Number.isFinite(separator) || separator < 0) {
+    separator = 0
+    warn('lanesSeparatorClamped')
+  }
+
+  if (!divided) {
+    // 没有两条车行道，隔离带没有东西可隔
+    if (separator > 0) {
+      warn('lanesSeparatorIgnored')
+      separator = 0
+    }
+    return { count, divided, separator, warnings }
+  }
+
+  // 上限 = 两条车行道宽度之和：超过这个数，画面读起来就是"两条独立的路"
+  const laneWidth = Math.min(LANE_MAX_REF_PX, Math.max(LANE_MIN_REF_PX, num(options.width, 1)))
+  const cwL = Math.ceil(count / 2) * laneWidth
+  const cwR = Math.floor(count / 2) * laneWidth
+  const cap = cwL + cwR
+  if (separator > cap) {
+    separator = cap
+    warn('lanesSeparatorCapped')
+  }
+  if (separator > Math.max(cwL, cwR)) warn('lanesSeparatorWiderThanLane')
+
+  return { count, divided, separator, warnings }
+}
+
+/**
+ * 区间覆盖里的 `lanes` 只保留**用户实际写了的**字段（部分覆盖，未写的继承道路级）。
+ * 全空返回 null。
+ * @param {unknown} raw
+ * @returns {Partial<import('../l2-scene/types.js').Lanes>|null}
+ */
+export function cleanLanesOverride(raw) {
+  if (!isObj(raw)) return null
+  const out = {}
+  const count = Math.trunc(num(raw.count, NaN))
+  if (Number.isFinite(count) && count >= 1) out.count = count
+  if (typeof raw.divided === 'boolean') out.divided = raw.divided
+  const sep = num(raw.separator, NaN)
+  if (Number.isFinite(sep) && sep >= 0) out.separator = sep
+  return Object.keys(out).length ? out : null
+}
+
+/** 车道覆盖是否相同（区间样式合并用） */
+function sameLanes(a, b) {
+  if (!isObj(a) || !isObj(b)) return a === b
+  return (a.count ?? null) === (b.count ?? null) && (a.divided ?? null) === (b.divided ?? null) && (a.separator ?? null) === (b.separator ?? null)
+}
+
+/**
+ * 接头归一（D12 · 12.6）。两端缺省 null；缺 `road` 或缺 `side` 的一端直接丢弃。
+ * **不校验 `road` 是否存在**：悬空引用不算错，渲染时按"无 attach"（不偏移）处理。
+ * @param {unknown} raw
+ * @returns {{start:{road:string,side:'L'|'R'}|null, end:{road:string,side:'L'|'R'}|null}}
+ */
+export function normalizeAttach(raw) {
+  const one = (end) => {
+    if (!isObj(end)) return null
+    const road = str(end.road)
+    const side = end.side === 'L' || end.side === 'R' ? end.side : null
+    return road && side ? { road, side } : null
+  }
+  const a = isObj(raw) ? raw : {}
+  return { start: one(a.start), end: one(a.end) }
+}
+
 /* ── 区间样式 ───────────────────────────────────────────────── */
 
 function sameStyle(a, b) {
@@ -159,7 +276,8 @@ function sameStyle(a, b) {
   return (
     (a.fill ?? null) === (b.fill ?? null) &&
     (a.stroke ?? null) === (b.stroke ?? null) &&
-    (a.width ?? null) === (b.width ?? null)
+    (a.width ?? null) === (b.width ?? null) &&
+    sameLanes(a.lanes, b.lanes)
   )
 }
 
@@ -171,6 +289,8 @@ export function cleanStyleOverride(s) {
   if (typeof s.stroke === 'string') out.stroke = s.stroke
   const w = num(s.width, NaN)
   if (Number.isFinite(w) && w > 0) out.width = w
+  const lanes = cleanLanesOverride(s.lanes)
+  if (lanes) out.lanes = lanes
   return Object.keys(out).length ? out : null
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { migrate, projectStats, validate } from '../../src/l0-model/schema.js'
+import { migrate, PROJECT_VERSION, projectStats, validate } from '../../src/l0-model/schema.js'
 import { buildDenseProject, DENSE_SPECS } from '../fixtures/generate.mjs'
 
 import empty from '../fixtures/001-empty.json'
@@ -35,11 +35,11 @@ function sharedNodeCount(a, b) {
 const load = (name) => migrate(structuredClone(FIXTURES[name]))
 
 describe('黄金样本 001–005：格式契约', () => {
-  it.each(Object.keys(FIXTURES))('%s 能通过校验并迁移成 v3', (name) => {
+  it.each(Object.keys(FIXTURES))('%s 能通过校验并迁移成当前版本', (name) => {
     const raw = structuredClone(FIXTURES[name])
     expect(validate(raw)).toBe(true)
     const p = migrate(raw)
-    expect(p.version).toBe(3)
+    expect(p.version).toBe(PROJECT_VERSION)
     expect(validate(p)).toBe(true)
     for (const key of ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'poiIcons']) {
       expect(Array.isArray(p[key])).toBe(true)
@@ -86,7 +86,9 @@ describe('002 single-road：最小渲染', () => {
     const road = p.roads[0]
     expect(road.points.length / STRIDE).toBe(3)
     expect(road.style).toEqual({ width: 8, fill: '#FFFFFF', stroke: '#BBC3BF' })
-    expect(road.profile).toBeNull()
+    // D12：profile 字段已删除；旧样本按「一条带子」迁移，总宽仍等于 style.width
+    expect(road.profile).toBeUndefined()
+    expect(road.lanes).toEqual({ count: 1, divided: false, separator: 0 })
     expect(projectStats(p).nodes).toBe(3)
   })
 })
@@ -198,7 +200,7 @@ describe('006/007 规模样本：确定性生成', () => {
     expect(c).not.toEqual(a)
   })
 
-  it('生成的样本能直接迁移（v3 幂等）', () => {
+  it('生成的样本能直接迁移（当前版本幂等）', () => {
     const p = buildDenseProject({ roads: 4, nodesPerRoad: 3, seed: 7, extent: 5 })
     const before = structuredClone(p)
     expect(migrate(p)).toEqual(before)

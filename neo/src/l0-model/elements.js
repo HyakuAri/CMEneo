@@ -20,6 +20,8 @@ import {
   migratePoints,
   nameOf,
   nodeCount,
+  normalizeAttach,
+  normalizeLanes,
   num,
   str,
   styleRangesFromNodeStyles,
@@ -125,9 +127,20 @@ export function migrateRoad(road, isLegacy, stats) {
     stats.count('legacyNodeZSynced')
   }
 
-  // ⑦ 断面：缺省 null，绝不自动升级（第 4.9.3 节）
-  road.profile = isObj(road.profile) ? road.profile : null
-  if (road.profile) stats.count('profileRoads')
+  // ⑦ 车道（决策 D12）
+  //    v3 的 `profile` 直接丢弃：它存的是**物理米**，而 D4 起 `style.width` 是**参考 px**，
+  //    两套语义不可换算（3.5 m 车道在 20% 缩放下只有 0.7 px，硬转会成发丝）。不静默丢，记数。
+  if (isObj(road.profile)) stats.count('profileDropped')
+  delete road.profile
+  //    缺省 = 一条车道、不分离、无隔离带 → 总宽 = style.width，
+  //    与 D12 之前的一条带子**像素一致**（12.7「视觉足迹不丢」）。
+  //    ⚠ 这里**不用** `defaultLanes(category)`：那是"新建道路"的缺省，
+  //    用在旧数据上会把总宽再乘一遍车道数，整张图立刻变胖。
+  const lanes = normalizeLanes(road.lanes, { width: style.width, stats })
+  road.lanes = { count: lanes.count, divided: lanes.divided, separator: lanes.separator }
+  if (road.lanes.divided) stats.count('dividedRoads')
+  if (road.lanes.separator > 0) stats.count('separatorRoads')
+  road.attach = normalizeAttach(road.attach)
 
   // ⑧ 现状字段
   road.oneway = ['no', 'yes', '-1'].includes(road.oneway) ? road.oneway : 'no'

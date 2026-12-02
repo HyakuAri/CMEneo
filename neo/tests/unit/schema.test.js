@@ -10,7 +10,7 @@ function legacyMap(over = {}) {
 const nodeCount = (points) => points.length / 7
 
 describe('createEmptyProject / validate', () => {
-  it('新存档是 v3 且带齐全部数组', () => {
+  it('新存档是当前版本（v4）且带齐全部数组', () => {
     const p = createEmptyProject({ name: '测试' })
     expect(p.version).toBe(PROJECT_VERSION)
     expect(p.meta).toEqual({ name: '测试', created: 0, modified: 0 })
@@ -31,13 +31,13 @@ describe('createEmptyProject / validate', () => {
   })
 
   it('版本高于本程序 / 结构无效时明确抛错（不静默）', () => {
-    expect(() => migrate({ version: 4, roads: [], regions: [], rails: [], pois: [] })).toThrow(/高于本程序/)
+    expect(() => migrate({ version: PROJECT_VERSION + 1, roads: [], regions: [], rails: [], pois: [] })).toThrow(/高于本程序/)
     expect(() => migrate({ version: 3 })).toThrow(/结构无效/)
   })
 })
 
 describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
-  it('preset -> category、平铺样式 -> style{}、补 profile/spans', () => {
+  it('preset -> category、平铺样式 -> style{}、补 lanes/spans（D12）', () => {
     const map = legacyMap({
       roads: [
         {
@@ -59,7 +59,11 @@ describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
     expect(road.width).toBeUndefined()
     expect(road.fill).toBeUndefined()
     expect(road.preset).toBeUndefined()
-    expect(road.profile).toBeNull() // 第 4.9.3 节：不自动升级
+    // D12：`profile` 整个字段已删除（不是置 null）
+    expect(road.profile).toBeUndefined()
+    // 第 4.9.3 节 / D12 · 12.7：不自动升级 —— 旧数据按「一条带子」迁移，总宽 = style.width
+    expect(road.lanes).toEqual({ count: 1, divided: false, separator: 0 })
+    expect(road.attach).toEqual({ start: null, end: null })
     expect(road.spans).toEqual([])
     expect(road.styleRanges).toEqual([])
     expect(road.nameCustom).toBe(false)
@@ -302,13 +306,17 @@ describe('顶层字段与可复现性', () => {
       }),
     )
     const st = projectStats(p)
-    expect(st.version).toBe(3)
+    expect(st.version).toBe(PROJECT_VERSION)
     expect(st.roads).toBe(2)
     expect(st.regions).toBe(1)
     expect(st.nodes).toBe(2 + 1 + 3)
     expect(st.closed).toBe(1)
     expect(st.degenerate).toBe(1)
-    expect(st.profileRoads).toBe(0)
+    // D12 替换掉 profileRoads
+    expect(st.dividedRoads).toBe(0)
+    expect(st.separatorRoads).toBe(0)
+    expect(st.laneTotal).toBe(2) // 两条路各 1 条车道
+    expect(st.attachedEnds).toBe(0)
     expect(st.regionHoles).toBe(0)
   })
 })
