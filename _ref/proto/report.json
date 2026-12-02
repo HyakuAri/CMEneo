@@ -1,0 +1,18 @@
+{
+ "bitmap_px": [
+  1200,
+  800
+ ],
+ "extent_m": [
+  12000.0,
+  8000.0
+ ],
+ "meters_per_px": 10.0,
+ "skel_px": 31627,
+ "raw_paths": 111078,
+ "features_line": 0,
+ "features_polygon": 4,
+ "nodes": 192,
+ "widths_m": [],
+ "ofmp_bytes": 703575
+}
