@@ -124,15 +124,18 @@ export function checkRoadLab(project) {
   const aDeg = a.map((r) => endpointDegree(roads, r))
   add('A', '两端断头（端点度 = 0）', aDeg.every((d) => d === 0), `degrees=${aDeg.join('/')}`)
   // 决策 D12 + 第 5.4 节：casing 是「外层宽线 + 内层窄线」，外层 = 路面 + 2×edge，不做外扩延伸
+  // edge 只跟缩放有关（D12 落地后修的 bug：原来按路面宽的 18% 取，路越宽描边越粗）
+  const labView = { scale: 200 } // 20% 缩放 = D4 参考点
+  const edgePx = edgeWidth(labView)
   const aCasing = a.map((r) => {
     const s = expandSection({ width: r.style.width, count: r.lanes.count, divided: r.lanes.divided, separator: r.lanes.separator })
-    return { total: s.total, casing: s.total + 2 * edgeWidth(s.total) }
+    return { total: s.total, casing: s.total + 2 * edgePx }
   })
   add(
     'A',
-    'casing 宽 = 路面宽 + 2×edge（D4 / 第 5.4 节）',
-    aCasing.every((c) => Math.abs(c.casing - (c.total + 2 * edgeWidth(c.total))) < 1e-12),
-    aCasing.map((c) => `${c.total.toFixed(1)}+2×${edgeWidth(c.total).toFixed(2)}`).join(' '),
+    'casing 宽 = 路面宽 + 2×edge，且 edge 与路宽无关（D4 / 第 5.4 节）',
+    aCasing.every((c) => Math.abs(c.casing - (c.total + 2 * edgePx)) < 1e-12) && new Set(aCasing.map((c) => c.total)).size === 3,
+    aCasing.map((c) => `${c.total.toFixed(1)}+2×${edgePx.toFixed(2)}`).join(' '),
   )
 
   /* ── B 曲线 ─────────────────────────────────────────── */

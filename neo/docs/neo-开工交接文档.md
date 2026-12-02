@@ -348,7 +348,7 @@ Canvas 下 textPath 要自己实现：沿路径逐字 `fillText` + `rotate`。
 | ➕5 | **casing mask 挖空** | `render/render.js:940-949` |
 | ➕6 | **端帽动态压制** | `render/junction-terminals.js:89` |
 | ➕7 | **重叠区精确求交** | `geometry/road-overlap-regions.js:44` |
-| ➕8 | **edge 钳制** `min(4px, max(0.25, 屏宽×0.18))` | `render/road-width.js` |
+| ➕8 | **edge 线宽**（见 D4 与 5.4；**casing 是"一圈线"，线宽与道路多宽无关**，只随缩放变） | `render/road-width.js` |
 | ➕9 | **paintClass 分层**（9 带 × 3 结构 × level） | `geometry/paint-order.js` |
 | ➕10 | **车道模型（双向 = 两段独立道路 + 隔离带）** —— 见 4.7 / D12，**这是地基不是功能** | 思路参考 `smart-roads/`，实现见 `l1-profile/lanes.js` + `section.js` |
 
@@ -945,7 +945,7 @@ D12 · 12.5 的结论是**全部告警、不拒绝建数据**。
 | 你的模块 | 参考 | 学什么 |
 |---|---|---|
 | `l2-scene/sort` | `src/editor/geometry/paint-order.js` | 分层：paintClass 9 带 × structureRank × level |
-| `l1-style/width` | `src/editor/render/road-width.js` | edge 钳制 `min(edgePx, max(0.25, 屏宽×0.18))` |
+| `l1-style/width` | `src/editor/render/road-width.js` | edge 线宽 **只随缩放变**（`EDGE_REF_PX × D4 因子`，钳 [0.25, 4]），**不随路宽变**；OFMP 原文的 `屏宽×0.18` 是上限，不是比例 |
 | `l1-derive/caps` | `src/editor/render/junction-terminals.js:89` | 端帽压制条件 |
 | `l1-derive/overlap` | `src/editor/geometry/road-overlap-regions.js:44` | 描边膨胀成面 + 求交 |
 | `l2-scene/cull` | `src/editor/render/scene-window.js:25` | 1.7× 预渲染窗口 |

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EDGE_MAX_PX,
   EDGE_MIN_PX,
+  EDGE_REF_PX,
   MAX_WIDTH_PX,
   MIN_WIDTH_PX,
   REF_SCALE,
@@ -54,15 +55,34 @@ describe('D4 宽度曲线：clamp(参考宽度 × (缩放/0.2)^0.5, 0.6, 64)', (
 })
 
 describe('edge 钳制（第 5.4 节 / 坑 8）', () => {
-  it('min(4px, max(0.25, 路面宽 × 0.18))', () => {
-    expect(edgeWidth(8)).toBeCloseTo(1.44, 12)
-    expect(edgeWidth(12)).toBeCloseTo(2.16, 12)
-    expect(edgeWidth(0.5)).toBe(EDGE_MIN_PX)
-    expect(edgeWidth(1000)).toBe(EDGE_MAX_PX)
+  it('**描边与道路宽度无关**，只随缩放变（2026-12-02 修的 bug）', () => {
+    const at20 = edgeWidth({ scale: 200 })
+    // 20% 缩放下恒为 EDGE_REF_PX，跟"这条路多宽"完全没关系
+    expect(at20).toBeCloseTo(EDGE_REF_PX, 12)
+    // 同一个 view，不管路面是 4 px 还是 64 px，edge 都一样
+    const edges = [0.6, 3, 12, 30, 64].map(() => edgeWidth({ scale: 200 }))
+    expect(new Set(edges).size).toBe(1)
   })
 
-  it('极端输入不产生 NaN / 负值', () => {
-    for (const bad of [NaN, undefined, null, 0, -5]) expect(edgeWidth(bad)).toBe(EDGE_MIN_PX)
+  it('只随缩放变化：20% → 1×，100% → √5 倍（上限 4 px 内）', () => {
+    expect(edgeWidth({ scale: 200 })).toBeCloseTo(EDGE_REF_PX, 12)
+    expect(edgeWidth({ scale: 1000 })).toBeCloseTo(EDGE_REF_PX * Math.sqrt(5), 12)
+    expect(edgeWidth({ scale: 50 })).toBeCloseTo(EDGE_REF_PX * 0.5, 12)
+  })
+
+  it('缩到很小时不低于 0.25 px（否则描边消失），放大时不超过 4 px', () => {
+    expect(edgeWidth({ scale: 5 })).toBe(EDGE_MIN_PX)
+    expect(edgeWidth({ scale: 1e6 })).toBe(EDGE_MAX_PX)
+  })
+
+  it('非法 view → 下限（不产生 NaN）', () => {
+    for (const bad of [null, undefined, {}, { scale: NaN }, { scale: 0 }, { scale: -5 }]) {
+      expect(edgeWidth(bad)).toBe(EDGE_MIN_PX)
+    }
+  })
+
+  it('pixelFactor 线性放大（D10 · B3 的导出倍率）', () => {
+    expect(edgeWidth({ scale: 200 }, 2)).toBeCloseTo(EDGE_REF_PX * 2, 12)
   })
 })
 

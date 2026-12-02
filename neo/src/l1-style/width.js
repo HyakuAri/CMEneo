@@ -33,7 +33,9 @@ export const REF_SCALE = BASE_SCALE * 0.2
 export const MIN_WIDTH_PX = 0.6
 export const MAX_WIDTH_PX = 64
 
-/** 第 5.4 节的 edge 钳制：`min(4px, max(0.25, 屏宽 × 0.18))` */
+/** 第 5.4 节的 edge 钳制：`min(4px, max(0.25, 屏宽 × 0.18))`
+ *  ⚠ 这里的 `屏宽 × 0.18` 是**上限**（防止细路的描边比路还宽），不是"按比例取"，
+ *  真正的公式见 `edgeWidth()`。 */
 export const EDGE_MAX_PX = 4
 export const EDGE_MIN_PX = 0.25
 export const EDGE_RATIO = 0.18
@@ -75,18 +77,36 @@ export function scaledWidth(refPx, view, pixelFactor = 1) {
 }
 
 /**
+ * 描边外扩宽度的**参考值**（20% 缩放下的 CSS px）。
+ *
+ * 这是"一圈线"的线宽，**与道路多宽无关**：一条 4px 的服务路和一条 30px 的主干路，
+ * 描边都是同样粗细的一圈。只有缩放会改变它。
+ */
+export const EDGE_REF_PX = 1.4
+
+/**
  * 描边外扩宽度（第 5.4 节 / 坑 8）。
  *
  * 描边层画法是**两条同心描线**（外层宽 = 路面宽 + 2×edge，内层 = 路面宽），
  * **不做外扩延伸**（第 2.4.2 节判定：宽度差补偿是"引桥延伸"的根因）。
- * 钳制的意义：缩到 0.5% 时描边不能细到 0.2 px 那样消失，也不能粗到糊住整条路。
- * @param {number} surfacePx 路面的屏幕宽度
- * @returns {number} edge 的屏幕宽度
+ *
+ * ⚠ 2026-12-02 修 bug：原实现是 `clamp(屏宽 × 0.18, 0.25, 4)` —— **描边随路宽变粗**。
+ * 那是把 5.4 节的 `min(edgePx, max(0.25, 屏宽×0.18))` 读错了：
+ * 原文的 `屏宽×0.18` 是**上限**（防止细路的描边比路还宽），不是"按比例取"。
+ * 现在：**只随缩放变，不随路宽变**（用户 2026-12-02 明确："描边的宽度不应该随着道路变宽而增加"）。
+ *
+ * 为什么仍然随缩放变：缩到最小（scale 5）时路面被钳到 0.6 px，
+ * 若描边还是 1.4 px，整条路就变成一圈粗边糊；按 D4 的同一条曲线缩下去才不会。
+ *
+ * @param {{scale:number}} view
+ * @param {number} [pixelFactor] D10 · B3 的导出倍率（未落地，默认 1）
+ * @returns {number} 描边的屏幕宽度（CSS px），与道路宽度无关
  */
-export function edgeWidth(surfacePx) {
-  const w = Number(surfacePx)
-  if (!Number.isFinite(w) || w <= 0) return EDGE_MIN_PX
-  return clamp(w * EDGE_RATIO, EDGE_MIN_PX, EDGE_MAX_PX)
+export function edgeWidth(view, pixelFactor = 1) {
+  const f = widthFactor(view)
+  if (!(f > 0)) return EDGE_MIN_PX
+  const pf = Number.isFinite(pixelFactor) && pixelFactor > 0 ? pixelFactor : 1
+  return clamp(EDGE_REF_PX * f * pf, EDGE_MIN_PX, EDGE_MAX_PX)
 }
 
 /**

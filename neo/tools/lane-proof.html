@@ -97,9 +97,10 @@
        * 两遍画（所有 casing → 所有 surface），避免后一段的 casing 压住前一段的路面。
        */
       function drawRoad(segs) {
+        const edge = edgeWidth(VIEW) // 描边线宽只跟缩放有关，跟路多宽无关
         for (const s of segs)
           for (const cw of s.px.carriageways) {
-            stroke([{ x: s.x0, y: cw.offset }, { x: s.x1, y: cw.offset }], cw.width + 2 * edgeWidth(cw.width), STROKE)
+            stroke([{ x: s.x0, y: cw.offset }, { x: s.x1, y: cw.offset }], cw.width + 2 * edge, STROKE)
           }
         for (const s of segs)
           for (const cw of s.px.carriageways) {
@@ -216,7 +217,8 @@
             }
             // 每条车行道沿法线平移自己的 offset，再各自描边
             const shifted = wa.carriageways.map((cw) => ({ cw, pts: offsetBy(pts, cw.offset) }))
-            for (const s of shifted) stroke(s.pts, s.cw.width + 2 * edgeWidth(s.cw.width), STROKE)
+            const edge = edgeWidth(VIEW)
+            for (const s of shifted) stroke(s.pts, s.cw.width + 2 * edge, STROKE)
             for (const s of shifted) stroke(s.pts, s.cw.width, FILL)
           } else {
             drawRoad(segsOf(wa, 0, localRight))

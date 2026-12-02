@@ -13,7 +13,7 @@
 - `l0-model` 4 个：schema（+normalize/elements）、nodes、ids、catalog
 - `l0-spatial` 2 个：index（rbush）、grid；`l0-history` 1 个：snapshot
 - `l1-profile/lanes.js` + `section.js`、`l1-style/width.js`（C 线前 3 项）
-- **测试：407 passed / 23 files**；`road-lab` 37 条断言 32 PASS / 0 FAIL / 5 PENDING；`vite build` 18 modules / 36.43 kB、无警告
+- **测试：410 passed / 23 files**；`road-lab` 37 条断言 32 PASS / 0 FAIL / 5 PENDING；`vite build` 18 modules / 36.46 kB、无警告
 
 **⚠ D12 改变了道路模型，读代码前先看 `决策记录.md` 的 D12**：
 一条路 = 中线 + `lanes{count, divided, separator}` + `style.width`（**单车道宽**，不是总宽）。
@@ -55,9 +55,9 @@
 ```bash
 cd neo
 npm install --cache .npm-cache --ignore-scripts    # 沙箱环境需要这两个参数
-npm test                                            # 当前应 407 passed
+npm test                                            # 当前应 410 passed
 npm run lab                                         # 生成 road-lab（gitignore 里，换机器要跑）
-npm run build                                       # 当前 18 modules / 36.43 kB、无警告
+npm run build                                       # 当前 18 modules / 36.46 kB、无警告
 ```
 
 > 测试配置在独立的 `vitest.config.js`（`pool: threads` + `preserveSymlinks`）。
@@ -66,7 +66,7 @@ npm run build                                       # 当前 18 modules / 36.43 
 
 ## 验收
 
-- `npm test` 全绿（当前 407 项）
+- `npm test` 全绿（当前 410 项）
 - `node tools/make-road-lab.mjs` 仍 0 FAIL（当前 32 PASS / 5 PENDING）
 - 单文件 ≤600 行；文件头写清「为什么手写 / 与库的边界 / 规则 4 的可观测数据」
 

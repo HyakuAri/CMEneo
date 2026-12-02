@@ -47,7 +47,7 @@ export { edgeWidth }
 export const LAYER = { area: -10, tunnel: -1, ground: 0, bridge: 1, top: 9 }
 export const GROUP = { area: 0, casing: 1, surface: 2, rail: 3, label: 4 }
 
-/** 描边外扩宽度（第 5.4 节 edge 钳制：min(4px, max(0.25, 屏宽 × 0.18))）——实现在 l1-style/width */
+/** 描边外扩宽度（第 5.4 节）：**线宽与道路多宽无关**，只随缩放变 —— 实现在 `l1-style/width` */
 
 function gradeRank(category) {
   return { expressway: 3, motorway: 3, primary: 2, secondary: 1, branch: 0 }[category] ?? 0
@@ -156,7 +156,7 @@ export function buildFakeScene(project, view) {
         kind: 'casing',
         z: zKey(road.level, GROUP.casing, z, grade, seq++),
         geometry,
-        style: baseStyle({ stroke: road.style.stroke, width: cw.width + 2 * edgeWidth(cw.width) }),
+        style: baseStyle({ stroke: road.style.stroke, width: cw.width + 2 * edgeWidth(view) }),
       })
       items.push({
         key: `surface:${road.id}:${part}`,

@@ -63,16 +63,16 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
     expect(keys(scene)).toEqual(['casing:road_1:0', 'surface:road_1:0'])
   })
 
-  it('casing 宽度 = 路面宽 + 2 × edge（第 5.4 节钳制；宽度先过 D4 曲线）', () => {
+  it('casing 宽度 = 路面宽 + 2 × edge（edge 与路宽无关，只随缩放）', () => {
     const view = makeView()
     const scene = buildFakeScene(load('002-single-road'), view)
     const [casing, surface] = scene.items
-    expect(edgeWidth(8)).toBeCloseTo(1.44, 12) // 8 × 0.18
     // 决策 D4：参考宽度 8 px 在 scale=100（10% 缩放）下 = 8 × (100/200)^0.5
     const surfacePx = scaledWidth(8, view)
     expect(surfacePx).toBeCloseTo(8 * Math.SQRT1_2, 10)
     expect(surface.style.width).toBeCloseTo(surfacePx, 10)
-    expect(casing.style.width).toBeCloseTo(surfacePx + 2 * edgeWidth(surfacePx), 10)
+    expect(edgeWidth(view)).toBeCloseTo(1.4 * Math.SQRT1_2, 10)
+    expect(casing.style.width).toBeCloseTo(surfacePx + 2 * edgeWidth(view), 10)
     expect(casing.style.lineCap).toBe('round') // 断头 round（第 8 章 H 区）
   })
 
@@ -84,10 +84,11 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
     expect(scaledWidth(1000, { scale: 1000 })).toBe(64) // 上界钳制
   })
 
-  it('edge 钳制在 [0.25, 4]', () => {
-    expect(edgeWidth(0.5)).toBe(0.25)
-    expect(edgeWidth(1000)).toBe(4)
-    expect(edgeWidth(12)).toBeCloseTo(2.16, 12)
+  it('edge 只受缩放影响，钳制在 [0.25, 4]（与路宽无关）', () => {
+    expect(edgeWidth({ scale: 5 })).toBe(0.25) // 缩到最小 → 下限
+    expect(edgeWidth({ scale: 200 })).toBeCloseTo(1.4, 12) // 参考点
+    expect(edgeWidth({ scale: 1000 })).toBeCloseTo(1.4 * Math.sqrt(5), 12) // 100%
+    expect(edgeWidth({ scale: 1e6 })).toBe(4) // 上限
   })
 
   it('003 十字：两条路各 2 个 item，共享节点不产生额外绘制单元', () => {
