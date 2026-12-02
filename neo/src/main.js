@@ -1,0 +1,215 @@
+/**
+ * neo · 入口（波次 0：把已验证的三条通路装配起来，画出第一张图）
+ *
+ * 装配的三条通路：
+ *   ① `l0-model/schema.migrate()`      JSON 存档 -> v3 Project
+ *   ② `l2-scene/fake-build.buildFakeScene()`  Project -> Scene（**临时**，波次 2 由 build.js 取代）
+ *   ③ `l3-backend/canvas.render()`     Scene -> 屏幕
+ *
+ * 本文件只做装配（第 5.3 节：旧 main.js 1,731 行作废，这里 ≤300 行）。
+ * 不做：样式目录、LOD、命中测试、任何 project 数据修改（工具必须走 dispatch(command)）。
+ *
+ * 用法：
+ *   http://localhost:5273/?fixture=004-roundabout&debug=1
+ *   `?fixture=` 取 `/tests/fixtures/<id>.json`（001–005）
+ *   `?debug=1`  控制台打印 + 左上角 HUD（规则 4：fps / 帧耗时 / draw call 数）
+ */
+
+import { createCanvasBackend } from './l3-backend/canvas.js'
+import { createEmptyProject, migrate, projectStats, validate } from './l0-model/schema.js'
+import { buildFakeScene, projectBounds, BASE_SCALE } from './l2-scene/fake-build.js'
+import { clamp } from './l0-geom/vector.js'
+import { isDebug, log, warn } from './debug.js'
+
+const DEFAULT_FIXTURE = '004-roundabout'
+/** 手写样本目录，其次生成样本目录（road-lab / 006–008） */
+const FIXTURE_DIRS = ['../tests/fixtures/', '../tests/fixtures/generated/']
+const MIN_SCALE = 5
+const MAX_SCALE = 1000
+
+const app = document.getElementById('app')
+if (!app) throw new Error('[neo] #app 不存在，index.html 结构被改坏了')
+app.dataset.ready = '1'
+
+/* ── ① 载入存档 ─────────────────────────────────────────── */
+
+/**
+ * 先找手写样本，再找生成样本（006–008 / road-lab 都在 generated/ 下）。
+ * 注意：dev server 的 SPA 回退会把不存在的 `.json` 也返回成 index.html（200），
+ * 所以**每次都要真的解析 + validate**，不能只看 res.ok（否则第一个 404 会把整个搜索打断）。
+ */
+async function loadFixture(id) {
+  const tried = []
+  for (const dir of FIXTURE_DIRS) {
+    const url = new URL(`${dir}${id}.json`, import.meta.url)
+    try {
+      const res = await fetch(url)
+      if (!res.ok) {
+        tried.push(`${url.pathname} → ${res.status}`)
+        continue
+      }
+      const raw = await res.json()
+      if (!validate(raw)) {
+        tried.push(`${url.pathname} → 不是存档结构`)
+        continue
+      }
+      return { project: migrate(raw), url }
+    } catch (err) {
+      tried.push(`${url.pathname} → ${err.message}`)
+    }
+  }
+  throw new Error(`找不到样本 ${id}（试过：${tried.join(' / ')}）`)
+}
+
+/* ── ③ 视图（TODO 波次 1：搬到 l0-geom/view.js，Camera.focusBounds 的数学别重写）── */
+
+function fitView(project, width, height, dpr) {
+  const pad = 48
+  const b = projectBounds(project)
+  if (!b) {
+    return { scale: 200, baseX: 0, baseY: 0, offsetX: width / 2, offsetY: height / 2, width, height, dpr }
+  }
+  const bw = Math.max(1e-6, b.maxX - b.minX)
+  const bh = Math.max(1e-6, b.maxY - b.minY)
+  const scale = clamp(Math.min((width - pad * 2) / bw, (height - pad * 2) / bh), MIN_SCALE, MAX_SCALE)
+  return {
+    scale,
+    baseX: (b.minX + b.maxX) / 2,
+    baseY: (b.minY + b.maxY) / 2,
+    offsetX: width / 2,
+    offsetY: height / 2,
+    width,
+    height,
+    dpr,
+  }
+}
+
+function makeHud() {
+  if (!isDebug()) return null
+  const el = document.createElement('div')
+  el.id = 'neo-hud'
+  el.style.cssText =
+    'position:fixed;left:8px;top:8px;z-index:9;font:12px/1.5 ui-monospace,Consolas,monospace;' +
+    'color:#333;background:rgba(255,255,255,.82);padding:4px 8px;border-radius:4px;pointer-events:none;white-space:pre'
+  document.body.appendChild(el)
+  return el
+}
+
+/* ── 装配 ───────────────────────────────────────────────── */
+
+async function main() {
+  const params = new URLSearchParams(location.search)
+  const fixtureId = params.get('fixture') || DEFAULT_FIXTURE
+
+  let project
+  let loadNote = null
+  try {
+    const loaded = await loadFixture(fixtureId)
+    project = loaded.project
+    loadNote = loaded.url.pathname
+    log('main', `样本来自 ${loadNote}`)
+  } catch (err) {
+    // 失败不藏在控制台里（规则 4）：HUD 上也要看得见
+    loadNote = `! ${fixtureId} 载入失败：${err.message}`
+    warn('main', `样本 ${fixtureId} 载入失败，改用空地图：`, err.message)
+    project = migrate(createEmptyProject({ name: `空地图（${fixtureId} 缺失）` }))
+  }
+  log('main', 'loaded', projectStats(project))
+
+  const canvas = document.createElement('canvas')
+  canvas.id = 'map'
+  app.appendChild(canvas)
+
+  const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
+
+  // 调试用视图覆盖（规则 4：要能按缩放级别看；第 8 章 I 区要求 4 个缩放级别都正确）
+  //   ?scale=400      固定 px/km
+  //   ?at=8.7,8.5     把这个世界点放到屏幕中央
+  const scaleParam = Number(params.get('scale'))
+  const overrideScale = scaleParam > 0 ? clamp(scaleParam, MIN_SCALE, MAX_SCALE) : null
+  const atParam = (params.get('at') || '').split(',').map(Number)
+  const overrideAt = atParam.length === 2 && atParam.every(Number.isFinite) ? atParam : null
+
+  function buildView() {
+    const v = fitView(project, app.clientWidth || innerWidth, app.clientHeight || innerHeight, dpr)
+    if (overrideScale) v.scale = overrideScale
+    if (overrideAt) {
+      v.baseX = overrideAt[0]
+      v.baseY = overrideAt[1]
+    }
+    return v
+  }
+
+  let view = buildView()
+  const backend = createCanvasBackend({ canvas, dpr, background: '#f4f4f2' })
+  const hud = makeHud()
+
+  function draw() {
+    const scene = buildFakeScene(project, view)
+    const stats = backend.render(scene)
+    if (hud) {
+      hud.textContent =
+        `fixture ${fixtureId}\n` +
+        `${loadNote}\n` +
+        `items ${stats.items}  draw ${stats.drawCalls}\n` +
+        `frame ${stats.ms} ms  fps ${stats.fps}\n` +
+        `scale ${Math.round(view.scale)} px/km (${Math.round((view.scale / BASE_SCALE) * 100)}%)`
+    }
+    log('main', 'frame', stats)
+    return scene
+  }
+
+  let lastScene = draw()
+
+  // 滚轮缩放：以光标为锚点（第 6.1 节）。平移与工具交给波次 1 的 l4-tools。
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      const anchor = { x: e.offsetX, y: e.offsetY }
+      const next = clamp(view.scale * Math.exp(-e.deltaY * 0.0015), MIN_SCALE, MAX_SCALE)
+      if (next === view.scale) return
+      const wx = (anchor.x - view.offsetX) / view.scale + view.baseX
+      const wy = (anchor.y - view.offsetY) / view.scale + view.baseY
+      view.offsetX = anchor.x - (wx - view.baseX) * next
+      view.offsetY = anchor.y - (wy - view.baseY) * next
+      view.scale = next
+      lastScene = draw()
+    },
+    { passive: false },
+  )
+
+  // 窗口尺寸变化：**保留当前缩放与中心**（重新 fit 会把用户的缩放和 ?scale 覆盖一起清掉）
+  addEventListener('resize', () => {
+    const w = app.clientWidth || innerWidth
+    const h = app.clientHeight || innerHeight
+    const cx = (view.width / 2 - view.offsetX) / view.scale + view.baseX
+    const cy = (view.height / 2 - view.offsetY) / view.scale + view.baseY
+    view = {
+      ...view,
+      width: w,
+      height: h,
+      offsetX: w / 2 - (cx - view.baseX) * view.scale,
+      offsetY: h / 2 - (cy - view.baseY) * view.scale,
+    }
+    lastScene = draw()
+  })
+
+  // 调试入口：控制台能拿到全部中间产物（规则 4：Scene 可导出检查）
+  window.__neo = {
+    project,
+    backend,
+    getView: () => view,
+    getScene: () => lastScene,
+    stats: () => backend.stats(),
+    projectStats: () => projectStats(project),
+  }
+}
+
+main().catch((err) => {
+  console.error('[neo] 装配失败', err)
+  const box = document.createElement('pre')
+  box.style.cssText = 'padding:16px;color:#b00020;white-space:pre-wrap'
+  box.textContent = `neo 启动失败：\n${err?.stack || err}`
+  app.appendChild(box)
+})

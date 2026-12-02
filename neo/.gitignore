@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+.vite/
+
+# 本机 npm 缓存（沙箱内只能用工作区内的缓存目录）
+.npm-cache/
+
+# 临时产物（截图验证、chrome profile 等）
+.tmp/
+
+# 生成型黄金样本：见 tests/fixtures/generate.mjs，不进仓库
+tests/fixtures/generated/

@@ -1,0 +1,26 @@
+{
+  "name": "neo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "架空地图矢量编辑器 · 空白起步页",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lab": "node tools/make-road-lab.mjs",
+    "fixtures": "node tests/fixtures/generate.mjs"
+  },
+  "dependencies": {
+    "clipper-lib": "^6.4.2",
+    "polygon-clipping": "^0.15.7",
+    "rbush": "^4.0.1",
+    "simplify-js": "^1.2.4"
+  },
+  "devDependencies": {
+    "vite": "^7.1.0",
+    "vitest": "^3.2.0"
+  }
+}
