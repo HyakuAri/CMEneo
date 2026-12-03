@@ -20,6 +20,7 @@
 - 路口出图：`tools/junction-proof.html` → `docs/changes/images/junction-state.png`（端帽 / 空洞 / 立交）
 - **D 线出图**：`tools/svg-proof.html` → `docs/changes/images/d-svg-proof.png`（Canvas vs SVG 并排 + 像素 diff + 2× 放大）；
   `tools/bitmap-proof.html` → `docs/changes/images/d-bitmap-proof.png`（五档金字塔 + 选级表 + 每帧成本）
+- **E 线开工前已冻结**：[`操作层规范.md`](操作层规范.md)（选择 / 拖动 / 框选 / 精细 / 修路 / 圆弧），决策 **D18** / **D19**
 
 **⚠ D12 改变了道路模型，读代码前先看 `决策记录.md` 的 D12**：
 一条路 = 中线 + `lanes{count, divided, separator}` + `style.width`（**第一条车道**宽）+ `style.step`（每多一条 +多少）。
@@ -53,18 +54,29 @@
 
 ## 下一步（下一个对话从这里开始）
 
-**D 线已完成；下一个对话做 E 线；E 之后是波次 2（只做合流，不实现 E 的功能）。**
+**D 线已完成，E 线的"操作层规范"已冻结；下一个对话做 E-1。**
+
+**先读 [`操作层规范.md`](操作层规范.md)** —— 选择 / 拖动 / 框选 / 精细 / 修路 / 圆弧全部在里面定死了；
+**规范没写到的交互 = 没有这个功能**，不要临场发明。子批划分见 `PROGRESS.md` 的 E 线表（E-1…E-7）。
 
 | # | 模块 | 为什么排这个位 |
 |---|---|---|
-| 1 | E 线（`l4-hit` → `l4-tools` → `l5-commands` → `l5-store` → `l6-ui`） | D7：D 之后做 E，**不提前** |
-| 2 | 波次 2：`l2-scene/build` + `cull` / `sort` / `decorate` + 接线 | **合流只接线**，把 A/B/C/D/E 接起来；不要在合流里顺手实现 E |
-| 3 | `l1-derive/junction.js`（D15） | 路口面；依赖 sort 的 4 段层序，放波次 2 |
-| 4 | 波次 2 顺带：**位图金字塔接总览**、`svg.js` 接导出对话框（波次 3） | 金字塔的 L4/200 万验收必须用真 build 的 LOD |
+| 1 | **E-1** `l4-hit`（`index.js` 命中 + `selection.js` 地址/运算/规范化） | 纯函数、零依赖，能先单测出全绿 |
+| 2 | **E-2** `l5-store`（状态 + 事件 + 撤销 + 过滤器） | 工具层要 dispatch/重绘，必须先有它 |
+| 3 | **E-3** select 工具 + common 命令 + 最小 UI + `main.js` 接线 | **第一个能用的里程碑**（选中/拖/撤销/缩放） |
+| 4 | **E-4** pen（吸附 + 圆模式）+ node-edit + road 命令 | **第二个里程碑**（能画一条路、能改点和手柄） |
+| 5 | E-5…E-7 | 区域 / 其余工具 / 连接 heal |
+| 6 | 波次 2：`build` + `cull` / `sort` / `decorate` + 接线 | **合流只接线**，把 A/B/C/D/E 接起来 |
+| 7 | `l1-derive/junction.js`（D15） | 路口面；依赖 sort 的 4 段层序，放波次 2 |
+
+**⚠ E-4 之前必须先定两件事**（否则钢笔插的共享节点没人认领，会重犯旧工程的孤儿点 bug）：
+1. **D14 的 provenance 存储形状**（建议 `Project.junctions` + 存档 v5）；
+2. **合并两条路时保留谁的 id**（`ids.js` 的计数器 vs 命令纯函数，Q4）。
 
 **开工前必看**：
-- `决策记录.md` 的 **D12**（车道模型）、**D13**（路名）、**D14**（路口拓扑）、**D15**（路口渲染）、**D16**（SVG 文字）、
-  **D17**（SVG 导出范围 / 金字塔选级）、D4（宽度曲线）、D8（几何约定）
+- **[`操作层规范.md`](操作层规范.md)** —— E 线的实现依据（选择矩阵 / 时间轴 / 粒度阶梯 / 圆模式 / 验收清单）
+- `决策记录.md` 的 **D18**（选择与操作）、**D19**（圆模式 + 6.6 砍项），以及 **D12**（车道模型）、**D13**（路名）、
+  **D14**（路口拓扑）、**D15**（路口渲染）、**D16**（SVG 文字）、**D17**（SVG 范围 / 金字塔选级）、D4、D8
 - 本文件「严禁」里的**编码坑**（PowerShell 会把中文写坏）
 - 出图自检模板：`tools/lane-proof.html`（车道）、`tools/label-proof.html`（路名）、`tools/junction-proof.html`（路口）、
   `tools/svg-proof.html`（两个后端像素对照）、`tools/bitmap-proof.html`（位图金字塔）
