@@ -1,24 +1,40 @@
 /**
- * neo · 入口（波次 0：把已验证的三条通路装配起来，画出第一张图）
+ * neo · 入口（波次 0 装配 + E-3 交互接线）
  *
- * 装配的三条通路：
- *   ① `l0-model/schema.migrate()`      JSON 存档 -> v3 Project
+ * 数据流（D10·B6）：
+ *   `l5-store` 是 `project` 的**唯一持有者**；`l4-tools` 只把命令交给 store；
+ *   store 换一份 `Project` 对象 → 发事件 → 本文件重画（`fake-build` + 选中/框选装饰）
+ *   → 工具栏 / 状态栏重读 `state`。工具从不直接改数据。
+ *
+ * 装配的通路：
+ *   ① `l0-model/schema.migrate()`      JSON 存档 -> Project
  *   ② `l2-scene/fake-build.buildFakeScene()`  Project -> Scene（**临时**，波次 2 由 build.js 取代）
- *   ③ `l3-backend/canvas.render()`     Scene -> 屏幕
- *
- * 本文件只做装配（第 5.3 节：旧 main.js 1,731 行作废，这里 ≤300 行）。
- * 不做：样式目录、LOD、命中测试、任何 project 数据修改（工具必须走 dispatch(command)）。
+ *   ③ `l3-backend/canvas.render()`     Scene -> 屏幕（`scene.decorations` 画选中高亮 / 框选预览）
  *
  * 用法：
  *   http://localhost:5273/?fixture=004-roundabout&debug=1
- *   `?fixture=` 取 `/tests/fixtures/<id>.json`（001–005）
- *   `?debug=1`  控制台打印 + 左上角 HUD（规则 4：fps / 帧耗时 / draw call 数）
+ *   `?fixture=` 取 `/tests/fixtures/<id>.json`（001–005）；`?debug=1` 开 HUD。
+ *
+ * 交互（完整口径见 `docs/操作层规范.md`）：
+ *   单击选择 / 再点进子级 / Ctrl 拖动框选 / Shift 加选 / Alt 减选 /
+ *   拖动（4 px 分界；Shift 精细 0.2×；Ctrl 15° 固定；Esc 回滚）/
+ *   空格或中键平移 / 滚轮缩放 / Ctrl+Z·Y / Delete / Tab 吸附开关。
  */
 
 import { createCanvasBackend } from './l3-backend/canvas.js'
+import { createStore } from './l5-store/index.js'
+import { createToolManager } from './l4-tools/index.js'
+import { createSelectTool } from './l4-tools/select.js'
+import { selectionDecorations } from './l4-tools/assumed-decorate.js'
+import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand } from './l5-commands/common.js'
+import { createBus } from './l6-ui/bus.js'
+import { createToolbar } from './l6-ui/toolbar.js'
+import { createStatusbar } from './l6-ui/statusbar.js'
+import { attachInputs } from './l6-ui/input.js'
 import { createEmptyProject, migrate, projectStats, validate } from './l0-model/schema.js'
 import { buildFakeScene, projectBounds, BASE_SCALE } from './l2-scene/fake-build.js'
 import { clamp } from './l0-geom/vector.js'
+import { zoomBy } from './l0-geom/view.js'
 import { isDebug, log, warn } from './debug.js'
 
 const DEFAULT_FIXTURE = '004-roundabout'
@@ -89,10 +105,18 @@ function makeHud() {
   const el = document.createElement('div')
   el.id = 'neo-hud'
   el.style.cssText =
-    'position:fixed;left:8px;top:8px;z-index:9;font:12px/1.5 ui-monospace,Consolas,monospace;' +
+    'position:fixed;left:8px;top:56px;z-index:9;font:12px/1.5 ui-monospace,Consolas,monospace;' +
     'color:#333;background:rgba(255,255,255,.82);padding:4px 8px;border-radius:4px;pointer-events:none;white-space:pre'
   document.body.appendChild(el)
   return el
+}
+
+function safeStorage() {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
 }
 
 /* ── 装配 ───────────────────────────────────────────────── */
@@ -144,8 +168,35 @@ async function main() {
   const backend = createCanvasBackend({ canvas, dpr, background: '#f4f4f2' })
   const hud = makeHud()
 
+  /* ── E-3：状态中心 + 工具 + UI ───────────────────────── */
+
+  const store = createStore({ project, storage: safeStorage() })
+  project = store.getState().project
+
+  const bus = createBus()
+  const tools = createToolManager()
+  let lastScene = null
+  /** rAF 合并：一次事件循环里多次 requestRedraw 只画一帧 */
+  let raf = 0
+
+  const selectTool = createSelectTool({
+    ctx: store,
+    commands: { moveFeatures: moveFeaturesCommand, moveNodes: moveNodesCommand, deleteFeatures: deleteFeaturesCommand },
+    getView: () => view,
+    getScene: () => lastScene,
+    onOverlayChange: () => requestRedraw(),
+  })
+  tools.register(selectTool)
+  tools.activate('select')
+
+  const toolbar = createToolbar({ mount: app, bus })
+  const statusbar = createStatusbar({ mount: app })
+
   function draw() {
+    const state = store.getState()
+    project = state.project
     const scene = buildFakeScene(project, view)
+    scene.decorations = [...selectionDecorations(project, state.selection, view), ...tools.overlay()]
     const stats = backend.render(scene)
     if (hud) {
       hud.textContent =
@@ -153,15 +204,78 @@ async function main() {
         `${loadNote}\n` +
         `items ${stats.items}  draw ${stats.drawCalls}\n` +
         `frame ${stats.ms} ms  fps ${stats.fps}\n` +
-        `scale ${Math.round(view.scale)} px/km (${Math.round((view.scale / BASE_SCALE) * 100)}%)`
+        `scale ${Math.round(view.scale)} px/km (${Math.round((view.scale / BASE_SCALE) * 100)}%)\n` +
+        `selection ${state.selection.entries.length}  ${tools.activeId}`
     }
     log('main', 'frame', stats)
     return scene
   }
 
-  let lastScene = draw()
+  function refreshUi() {
+    const state = store.getState()
+    const toolStatus = { ...tools.status(), toolId: tools.activeId }
+    toolbar.update(state, toolStatus)
+    statusbar.update(state, toolStatus)
+  }
 
-  // 滚轮缩放：以光标为锚点（第 6.1 节）。平移与工具交给波次 1 的 l4-tools。
+  function requestRedraw() {
+    if (raf) return
+    raf = requestAnimationFrame(() => {
+      raf = 0
+      lastScene = draw()
+      refreshUi()
+    })
+  }
+
+  lastScene = draw()
+  refreshUi()
+
+  store.subscribe(() => {
+    project = store.getState().project
+    requestRedraw()
+  })
+
+  /* ── 工具栏动作（只发 action，执行在装配层）────────────── */
+
+  bus.on('action', ({ action } = {}) => {
+    if (action === 'select') {
+      tools.activate('select')
+      requestRedraw()
+      return
+    }
+    if (action === 'undo') {
+      store.undo()
+      return
+    }
+    if (action === 'redo') {
+      store.redo()
+      return
+    }
+    if (action === 'zoom-in' || action === 'zoom-out') {
+      const anchor = { x: view.width / 2, y: view.height / 2 }
+      view = zoomBy(view, action === 'zoom-in' ? 1.25 : 1 / 1.25, anchor)
+      requestRedraw()
+      return
+    }
+    if (action === 'fit') {
+      view = fitView(project, app.clientWidth || innerWidth, app.clientHeight || innerHeight, dpr)
+      requestRedraw()
+    }
+  })
+
+  /* ── 输入接线（指针 / 键盘 / 空格平移）────────────────── */
+
+  const inputs = attachInputs({
+    canvas,
+    getView: () => view,
+    setView: (next) => {
+      view = next
+    },
+    tools,
+    requestRedraw,
+  })
+
+  // 滚轮缩放：以光标为锚点（第 6.1 节）
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -174,7 +288,7 @@ async function main() {
       view.offsetX = anchor.x - (wx - view.baseX) * next
       view.offsetY = anchor.y - (wy - view.baseY) * next
       view.scale = next
-      lastScene = draw()
+      requestRedraw()
     },
     { passive: false },
   )
@@ -192,17 +306,22 @@ async function main() {
       offsetX: w / 2 - (cx - view.baseX) * view.scale,
       offsetY: h / 2 - (cy - view.baseY) * view.scale,
     }
-    lastScene = draw()
+    requestRedraw()
   })
 
   // 调试入口：控制台能拿到全部中间产物（规则 4：Scene 可导出检查）
   window.__neo = {
-    project,
+    get project() {
+      return store.getState().project
+    },
+    store,
+    tools,
+    inputs,
     backend,
     getView: () => view,
     getScene: () => lastScene,
     stats: () => backend.stats(),
-    projectStats: () => projectStats(project),
+    projectStats: () => projectStats(store.getState().project),
   }
 }
 

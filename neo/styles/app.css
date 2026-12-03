@@ -36,3 +36,60 @@ body {
   height: 100%;
   touch-action: none;
 }
+
+/* E-3 最小 UI：工具栏（左上） + 状态栏（底部）。面板只读 store 状态，不自己算数据。 */
+.neo-toolbar {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 8;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #dcdcd8;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.neo-toolbar__btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg);
+  font: 13px/1 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.neo-toolbar__btn:hover:not(:disabled) {
+  background: #eef4ff;
+}
+
+.neo-toolbar__btn.is-active {
+  background: #1b8dff;
+  color: #fff;
+}
+
+.neo-toolbar__btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.neo-statusbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border-top: 1px solid #e2e2df;
+  font: 12px/1.4 ui-monospace, Consolas, "Noto Sans SC", monospace;
+  color: #444;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
