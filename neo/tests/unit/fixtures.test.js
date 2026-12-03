@@ -41,7 +41,7 @@ describe('黄金样本 001–005：格式契约', () => {
     const p = migrate(raw)
     expect(p.version).toBe(PROJECT_VERSION)
     expect(validate(p)).toBe(true)
-    for (const key of ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'poiIcons']) {
+    for (const key of ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'poiIcons', 'junctions']) {
       expect(Array.isArray(p[key])).toBe(true)
     }
   })

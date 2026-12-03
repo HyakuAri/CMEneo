@@ -32,6 +32,51 @@ const CURVE = nodes([
   [1, 0, 0, 1, 1, 1, 0],
 ])
 
+describe('闭合路插点（规范 §10.4：末段 n-1 → 0）', () => {
+  const SQUARE = nodes([
+    [0, 0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 1, 0, 1, 0],
+    [1, 1, 0, 1, 1, 1, 1],
+    [0, 1, 0, 0, 1, 0, 1],
+  ])
+
+  it('末段插点：新节点追加为第 n 个，段数 +1，既有下标不动', () => {
+    const r = insertNodeAtT(SQUARE, [], 3, 0.5, { closed: true })
+    expect(r.index).toBe(4)
+    expect(nodeCount(r.points)).toBe(5)
+    expect(segmentCountOf(r.points, true)).toBe(5)
+    const n = getNode(r.points, 4)
+    expect(n.x).toBeCloseTo(0, 6)
+    expect(n.y).toBeCloseTo(0.5, 6)
+    // 既有 0..3 原样
+    for (let i = 0; i < 4; i++) expect(getNode(r.points, i)).toEqual(getNode(SQUARE, i))
+  })
+
+  it('末段的 span（from=3,to=3）跟着 prolong 到 4', () => {
+    const r = insertNodeAtT(SQUARE, [{ from: 3, to: 3, kind: 'bridge', level: 1 }], 3, 0.25, { closed: true })
+    expect(r.spans).toEqual([{ from: 3, to: 4, kind: 'bridge', level: 1 }])
+  })
+
+  it('中间段照旧：下标 = segment+1，closed 由调用方保留', () => {
+    const r = insertNodeAtT(SQUARE, [], 1, 0.5, { closed: true })
+    expect(r.index).toBe(2)
+    expect(nodeCount(r.points)).toBe(5)
+    expect(getNode(r.points, 2).x).toBeCloseTo(1, 6)
+    expect(getNode(r.points, 2).y).toBeCloseTo(0.5, 6)
+  })
+
+  it('形状不变：插点前后曲线离散采样到原折线的最大偏差 ≤ 1e-6', () => {
+    const before = SQUARE
+    const after = insertNodeAtT(SQUARE, [], 3, 0.37, { closed: true }).points
+    // 用"每个新节点到原闭合路最近点"的联合判据（两边都是折线，节点一一对应）
+    for (let i = 0; i < nodeCount(after); i++) {
+      const n = getNode(after, i)
+      const near = closestPoint(before, n.x, n.y, { closed: true })
+      expect(near.dist).toBeLessThan(1e-6)
+    }
+  })
+})
+
 describe('读取与基本量', () => {
   it('nodeCount / segmentCountOf / getNode', () => {
     expect(nodeCount(LINE)).toBe(3)

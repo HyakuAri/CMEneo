@@ -320,3 +320,39 @@ describe('顶层字段与可复现性', () => {
     expect(st.regionHoles).toBe(0)
   })
 })
+
+describe('v5 路口连接记录（D14 / D20）', () => {
+  const base = () => ({
+    version: 5,
+    roads: [
+      { id: 'road_1', points: [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0], closed: false },
+      { id: 'road_2', points: [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1], closed: false },
+    ],
+    regions: [],
+    rails: [],
+    pois: [],
+    texts: [],
+    junctions: [
+      { id: 'junction_1', level: 0, members: [{ road: 'road_1', node: 0 }, { road: 'road_2', node: 0 }], inserted: [{ road: 'road_1', node: 0, t: 2 }] },
+      { id: 'junction_2', level: 0, members: [{ road: 'road_1', node: 0 }], inserted: [] },
+    ],
+  })
+
+  it('缺 junctions 的 v4 存档补空数组；成员 <2 的记录被剔除；t 钳到 [0,1]', () => {
+    const raw = base()
+    delete raw.junctions
+    const migrated = migrate(raw)
+    expect(migrated.version).toBe(PROJECT_VERSION)
+    expect(migrated.junctions).toEqual([])
+
+    const withJunctions = migrate(base())
+    expect(withJunctions.junctions).toHaveLength(1)
+    expect(withJunctions.junctions[0].inserted[0].t).toBe(1)
+    expect(withJunctions.junctions[0].members).toHaveLength(2)
+  })
+
+  it('projectStats 报路口数；createEmptyProject 带空 junctions', () => {
+    expect(createEmptyProject().junctions).toEqual([])
+    expect(projectStats(migrate(base())).junctions).toBe(1)
+  })
+})

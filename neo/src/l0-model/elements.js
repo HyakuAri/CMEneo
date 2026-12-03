@@ -356,3 +356,47 @@ export function migrateBasemap(bm, stats) {
   bm.opacity = Math.min(1, Math.max(0.05, num(bm.opacity, 1)))
   stats.count('basemaps')
 }
+
+/* ── 路口连接（v5，D14 / D20）────────────────────────────── */
+
+/**
+ * 归一化一条路口连接记录；成员少于 2 个视为脏数据剔除（`return false`）。
+ * `t` 钳到 [0,1]；`inserted` 必须指向一个成员节点（否则 heal 无从下手）。
+ * @param {object} junction
+ * @param {object} stats
+ * @returns {boolean} 是否保留
+ */
+export function migrateJunction(junction, stats) {
+  const rawMembers = Array.isArray(junction.members) ? junction.members : []
+  const members = []
+  const seen = new Set()
+  for (const m of rawMembers) {
+    if (!isObj(m)) continue
+    const road = str(m.road)
+    if (!road || !Number.isInteger(m.node) || m.node < 0) continue
+    const key = `${road}:${m.node}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    members.push({ road, node: m.node })
+  }
+
+  const inserted = []
+  for (const item of Array.isArray(junction.inserted) ? junction.inserted : []) {
+    if (!isObj(item)) continue
+    const road = str(item.road)
+    if (!road || !Number.isInteger(item.node) || item.node < 0) continue
+    if (!members.some((m) => m.road === road && m.node === item.node)) continue
+    inserted.push({ road, node: item.node, t: Math.min(1, Math.max(0, num(item.t, 0))) })
+  }
+
+  junction.id = str(junction.id)
+  junction.level = Math.max(-1, Math.min(1, Math.round(num(junction.level, 0))))
+  junction.members = members
+  junction.inserted = inserted
+  if (members.length < 2) {
+    stats.count('emptyJunction')
+    return false
+  }
+  stats.count('junctions')
+  return true
+}

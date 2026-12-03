@@ -245,22 +245,26 @@ export function insertNodeAt(points, spans, at, x, y, options = {}) {
 
 /**
  * 在**段** `segment` 的参数 `t` 处插入节点（分割曲线；`t` 是精确参数，不做投影）。
- * 新节点下标 = `segment + 1`。
+ * 新节点下标 = `segment + 1`（闭合路的末段 `n-1 → 0` 例外：新节点**追加为第 n 个**，
+ * 既有下标一个不动，`closed` 不变 —— 规范 §10.4）。
  * @param {number[]} points
  * @param {Array<Object>} spans
  * @param {number} segment 段下标（0..段数-1）
  * @param {number} t 0..1
- * @param {{z?:number}} [options]
+ * @param {{z?:number, closed?:boolean}} [options]
  * @returns {{points:number[], spans:Array<Object>, index:number, t:number}|null}
  */
 export function insertNodeAtT(points, spans, segment, t, options = {}) {
-  const seg = segmentAt(points, segment, false)
+  const closed = options.closed === true
+  const n = nodeCount(points)
+  const seg = segmentAt(points, segment, closed)
   if (!seg || !Number.isFinite(t)) return null
   const u = t < 0 ? 0 : t > 1 ? 1 : t
   const src = copyPoints(points)
   const { left, right, point } = splitAt(seg, u)
   const kPrev = segment * STRIDE
-  const kNext = (segment + 1) * STRIDE
+  const vNext = closed && segment === n - 1 ? 0 : segment + 1
+  const kNext = vNext * STRIDE
   const z0 = src[kPrev + 2] ?? 0
   const z1 = src[kNext + 2] ?? 0
   const z = Number.isFinite(options.z) ? options.z : z0 + (z1 - z0) * u
@@ -269,7 +273,7 @@ export function insertNodeAtT(points, spans, segment, t, options = {}) {
   src[kPrev + 6] = roundCoord(left.p1.y)
   src[kNext + 3] = roundCoord(right.p2.x)
   src[kNext + 4] = roundCoord(right.p2.y)
-  const index = segment + 1
+  const index = closed && segment === n - 1 ? n : segment + 1
   const out = src.slice(0, index * STRIDE).concat(node, src.slice(index * STRIDE))
   return { points: out, spans: spansAfterInsert(spans, index), index, t: u }
 }

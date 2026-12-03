@@ -10,6 +10,8 @@
  */
 
 import { screenToWorld } from '../l0-geom/view.js'
+import { arcToBezier } from '../l0-geom/arc.js'
+import { getNode, nodeCount } from '../l0-model/nodes.js'
 
 const SELECT_COLOR = '#1B8DFF'
 const SELECT_SOFT = 'rgba(27,141,255,0.45)'
@@ -250,4 +252,159 @@ export function boxDecoration(rect, view) {
     dash: [6, 4],
     opacity: 1,
   })
+}
+
+/* ============================================================
+ * 节点编辑：手柄（只画"子级 + 单选一个点"，§6.5）
+ * ============================================================ */
+
+const nodeFrom = (p) => [p.x, p.y, 0, p.x, p.y, p.x, p.y]
+
+function singleNodeEntry(selection) {
+  if (!selection || selection.level !== 'sub') return null
+  const entries = Array.isArray(selection.entries) ? selection.entries : []
+  if (entries.length !== 1) return null
+  const entry = entries[0]
+  return entry && entry.type === 'node' ? entry : null
+}
+
+function featureOf(project, entry) {
+  const arrays = { road: project?.roads, region: project?.regions, rail: project?.rails }
+  return (arrays[entry.kind] ?? []).find((feature) => feature && feature.id === entry.id) ?? null
+}
+
+function pointsOfEntry(feature, entry) {
+  if (entry.kind === 'region') {
+    if (entry.hole === undefined || entry.hole === null) {
+      return entry.ring === 0 ? feature.points : feature.pieces?.[entry.ring - 1]
+    }
+    return feature.holes?.[entry.ring]?.[entry.hole]
+  }
+  return feature.points
+}
+
+/**
+ * 选中单个节点时的两个手柄（5 px 圆 + 连接线）。手柄 = 自身坐标（角点）时不画。
+ * @param {object} project @param {object} selection @param {object} view
+ * @returns {object[]}
+ */
+export function handleDecorations(project, selection, view) {
+  const entry = singleNodeEntry(selection)
+  if (!entry || !project) return []
+  const feature = featureOf(project, entry)
+  if (!feature) return []
+  const points = pointsOfEntry(feature, entry)
+  const node = getNode(points, entry.node)
+  if (!node) return []
+  const scale = view.scale > 0 ? view.scale : 1
+  const out = []
+  const sides = [
+    { side: 'in', x: node.ix, y: node.iy },
+    { side: 'out', x: node.ox, y: node.oy },
+  ]
+  for (const handle of sides) {
+    const dist = Math.hypot(handle.x - node.x, handle.y - node.y) * scale
+    if (dist < 0.5) continue // 角点：手柄 = 点自身，数据上不存在
+    out.push(
+      deco(`deco:handle:${entry.kind}:${entry.id}:${entry.node}:${handle.side}`, 'casing', {
+        type: 'bezier',
+        points: [node.x, node.y, 0, node.x, node.y, node.x, node.y, handle.x, handle.y, 0, handle.x, handle.y, handle.x, handle.y],
+        closed: false,
+      }, { stroke: '#7AB8FF', width: 1.2, opacity: 0.9 }),
+      deco(`deco:handle-dot:${entry.kind}:${entry.id}:${entry.node}:${handle.side}`, 'area', {
+        type: 'polygon',
+        points: circles(handle.x, handle.y, 4 / scale, 12),
+        closed: true,
+      }, { fill: WHITE, stroke: SELECT_COLOR, width: 1.5 }),
+    )
+  }
+  return out
+}
+
+/* ============================================================
+ * 钢笔草稿 / 吸附标记 / 圆模式预览
+ * ============================================================ */
+
+/**
+ * 草稿装饰。`draft` 由 `pen.js` 提供：
+ * ```
+ * { points: stride7[], cursor:{x,y}|null, snap:{x,y,kind:'node'|'segment'|'start'}|null,
+ *   circle:{center:{x,y}, radius, startAngle, sweep, valid:boolean}|null }
+ * ```
+ * @param {object} draft @param {object} view
+ */
+export function draftDecorations(draft, view) {
+  const items = []
+  const points = Array.isArray(draft?.points) ? draft.points : []
+  if (!points.length) return items
+  const scale = view.scale > 0 ? view.scale : 1
+
+  const path = draft.cursor ? [...points, ...nodeFrom(draft.cursor)] : points
+  if (nodeCount(path) >= 2) {
+    items.push(
+      deco('deco:draft', 'casing', { type: 'bezier', points: path, closed: false }, {
+        stroke: SELECT_COLOR,
+        width: 7,
+        opacity: 0.55,
+      }),
+    )
+  }
+
+  for (let i = 0; i < nodeCount(points); i++) {
+    const node = getNode(points, i)
+    items.push(
+      deco(`deco:draft-point:${i}`, 'area', {
+        type: 'polygon',
+        points: circles(node.x, node.y, 4 / scale, 12),
+        closed: true,
+      }, { fill: WHITE, stroke: SELECT_COLOR, width: 1.5 }),
+    )
+  }
+
+  if (draft.snap) {
+    const size = 9 / scale
+    items.push(
+      deco('deco:snap', 'area', {
+        type: 'polygon',
+        points: circles(draft.snap.x, draft.snap.y, size, 16),
+        closed: true,
+      }, { fill: 'none', stroke: '#FF8A00', width: 2 }),
+    )
+  }
+
+  if (draft.circle) {
+    const circle = draft.circle
+    const color = circle.valid === false ? '#E5484D' : SELECT_COLOR
+    items.push(
+      deco('deco:circle-hint', 'area', {
+        type: 'polygon',
+        points: circles(circle.center.x, circle.center.y, circle.radius, 48),
+        closed: true,
+      }, { fill: 'none', stroke: '#B9BEC4', width: 0.8, dash: [4, 4] }),
+    )
+    if (Number.isFinite(circle.startAngle) && Number.isFinite(circle.sweep) && Math.abs(circle.sweep) > 1e-6) {
+      const arc = arcToBezier(circle.center, circle.radius, circle.startAngle, circle.startAngle + circle.sweep)
+      if (arc.length >= 2 * 7) {
+        items.push(
+          deco('deco:circle-arc', 'casing', { type: 'bezier', points: arc, closed: false }, {
+            stroke: color,
+            width: 8,
+            opacity: 0.55,
+          }),
+        )
+      }
+    }
+    const start = {
+      x: circle.center.x + Math.cos(circle.startAngle) * circle.radius,
+      y: circle.center.y + Math.sin(circle.startAngle) * circle.radius,
+    }
+    items.push(
+      deco('deco:circle-radius', 'casing', {
+        type: 'bezier',
+        points: [circle.center.x, circle.center.y, 0, circle.center.x, circle.center.y, circle.center.x, circle.center.y, start.x, start.y, 0, start.x, start.y, start.x, start.y],
+        closed: false,
+      }, { stroke: color, width: 1, dash: [3, 3] }),
+    )
+  }
+  return items
 }

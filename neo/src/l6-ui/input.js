@@ -65,7 +65,15 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
       setCursor('grabbing')
       return
     }
-    if (event.button !== 0) return
+    if (event.button !== 0 && event.button !== 2) return
+    if (event.button === 2) {
+      // 右键 = 编辑面（钢笔退一步 / 节点编辑插删点）；菜单在 contextmenu 里拦掉
+      const screen = screensOf(canvas, event)
+      tools.pointerDown({ ...screen, modifiers: modifiersOf(event), button: 2 })
+      setCursor(idleCursor())
+      requestRedraw()
+      return
+    }
     activePointer = event.pointerId
     canvas.setPointerCapture?.(event.pointerId)
     const screen = screensOf(canvas, event)
@@ -166,10 +174,15 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
     setCursor(idleCursor())
   }
 
+  function onContextMenu(event) {
+    event.preventDefault()
+  }
+
   canvas.addEventListener('pointerdown', onPointerDown)
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointerup', onPointerUp)
   canvas.addEventListener('pointercancel', onPointerCancel)
+  canvas.addEventListener('contextmenu', onContextMenu)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onBlur)
@@ -179,6 +192,7 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
     canvas.removeEventListener('pointermove', onPointerMove)
     canvas.removeEventListener('pointerup', onPointerUp)
     canvas.removeEventListener('pointercancel', onPointerCancel)
+    canvas.removeEventListener('contextmenu', onContextMenu)
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('keyup', onKeyUp)
     window.removeEventListener('blur', onBlur)

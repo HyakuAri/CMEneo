@@ -24,10 +24,11 @@ export const ID_PREFIX = {
   styles: 'style',
   basemaps: 'bm',
   poiIcons: 'picon',
+  junctions: 'junction',
 }
 
 /** 必须存在的顶层数组 */
-export const STRIDE_KEYS = ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'poiIcons']
+export const STRIDE_KEYS = ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'poiIcons', 'junctions']
 
 /** 区域描边缺省 = 填充压暗 15%（第 2.4 节；常态不描边，仅选中时用这个色加强调边框） */
 export const REGION_STROKE_RATIO = 0.15

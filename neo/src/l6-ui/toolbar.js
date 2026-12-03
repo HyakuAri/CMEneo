@@ -7,12 +7,17 @@
 
 const BUTTONS = [
   { action: 'select', label: '选择', title: '选择工具' },
+  { action: 'pen', label: '钢笔', title: '钢笔：单击放点 · Enter 提交 · 按住 R 画弧' },
+  { action: 'node-edit', label: '节点', title: '节点编辑：拖手柄 / 右键插删点 / C·S 切点型' },
   { action: 'undo', label: '撤销', title: '撤销（Ctrl+Z）', needsUndo: true },
   { action: 'redo', label: '重做', title: '重做（Ctrl+Y）', needsRedo: true },
   { action: 'zoom-in', label: '＋', title: '放大' },
   { action: 'zoom-out', label: '－', title: '缩小' },
   { action: 'fit', label: '适合画面', title: '缩放到全部内容' },
 ]
+
+/** action → 工具 id（工具栏高亮用） */
+const TOOL_ACTIONS = new Set(['select', 'pen', 'node-edit'])
 
 /**
  * 挂载工具栏。
@@ -53,8 +58,10 @@ export function createToolbar({ mount, bus }) {
     const redo = buttons.get('redo')
     if (undo) undo.disabled = !state?.canUndo
     if (redo) redo.disabled = !state?.canRedo
-    const select = buttons.get('select')
-    if (select) select.classList.toggle('is-active', toolStatus.toolId === 'select')
+    for (const action of TOOL_ACTIONS) {
+      const button = buttons.get(action)
+      if (button) button.classList.toggle('is-active', toolStatus.toolId === action)
+    }
   }
 
   function destroy() {

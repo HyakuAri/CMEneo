@@ -509,7 +509,7 @@ export function buildRoadLab({ stress = 1, fillerRoads = I_FILLERS } = {}) {
     ...zoneI(stress, fillerRoads),
   ]
   return {
-    version: 4,
+    version: 5,
     crs: { type: 'local', scale: 1 },
     extent: { width: LAB_SIZE, height: LAB_SIZE },
     roads,
@@ -533,6 +533,7 @@ export function buildRoadLab({ stress = 1, fillerRoads = I_FILLERS } = {}) {
     styles: [],
     basemaps: [],
     poiIcons: [],
+    junctions: [],
     meta: { name: stress > 1 ? `road-lab ×${stress}` : 'road-lab', created: 0, modified: 0 },
   }
 }

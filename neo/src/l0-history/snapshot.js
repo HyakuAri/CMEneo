@@ -72,6 +72,10 @@ export function estimateProjectBytes(project) {
   for (const rail of project.rails ?? []) bytes += BYTES_PER_ELEMENT + countPoints(rail.points)
   bytes += ((project.pois?.length ?? 0) + (project.texts?.length ?? 0)) * BYTES_PER_ELEMENT
   bytes += ((project.basemaps?.length ?? 0) + (project.poiIcons?.length ?? 0)) * BYTES_PER_ELEMENT
+  // 路口连接：每条 2 个成员 + 1 个插入记录，按 64 字节/项估
+  for (const junction of project.junctions ?? []) {
+    bytes += 96 + ((junction.members?.length ?? 0) + (junction.inserted?.length ?? 0)) * 64
+  }
   return bytes
 }
 

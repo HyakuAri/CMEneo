@@ -117,7 +117,7 @@ export function buildDenseProject(spec = {}) {
   }
 
   return {
-    version: 4,
+    version: 5,
     crs: { type: 'local', scale: 1 },
     extent: { width: extent, height: extent },
     roads: out,
@@ -128,6 +128,7 @@ export function buildDenseProject(spec = {}) {
     styles: [],
     basemaps: [],
     poiIcons: [],
+    junctions: [],
     meta: { name: `dense-${roads}x${nodesPerRoad}`, created: 0, modified: 0 },
   }
 }

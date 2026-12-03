@@ -159,6 +159,7 @@ export function createSelectTool(options) {
 
   function pointerDown(input) {
     if (down) return
+    if (input?.button === 2) return // 右键是节点编辑 / 钢笔的编辑面，选择工具无动作
     const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
     const modifiers = modifiersOf(input)
     const s = state()

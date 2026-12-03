@@ -26,7 +26,7 @@
 import { ID_PREFIX } from './normalize.js'
 
 /** 支持生成 id 的类别（对应 Project 的数组名） */
-export const ID_KINDS = ['road', 'region', 'rail', 'poi', 'text', 'style', 'basemap', 'poiIcon']
+export const ID_KINDS = ['road', 'region', 'rail', 'poi', 'text', 'style', 'basemap', 'poiIcon', 'junction']
 
 /** 类别 → Project 里的数组名 */
 const KIND_ARRAYS = {
@@ -38,6 +38,7 @@ const KIND_ARRAYS = {
   style: 'styles',
   basemap: 'basemaps',
   poiIcon: 'poiIcons',
+  junction: 'junctions',
 }
 
 /**

@@ -6,23 +6,25 @@
 ## 现在在哪
 
 波次 0 完成；**波次 1 的 A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2 完成**，
-**E 线 E-1（命中 + 选择）、E-2（状态中心）、E-3（选择工具 + 最小 UI）完成**
-（A/B 2026-12-01，C 2026-12-02，**D / E-1 / E-2 / E-3 2026-12-03**），
+**E 线 E-1（命中 + 选择）、E-2（状态中心）、E-3（选择工具 + 最小 UI）、E-4（钢笔 + 节点编辑 + 道路命令）完成**
+（A/B 2026-12-01，C 2026-12-02，**D / E-1…E-4 2026-12-03**），
 `l0-*` 14/14、`l1-*` 10/10、`l3-backend` 3/3 全齐。
 
 - `l4-hit` 5 个：`index.js`（命中）+ `selection.js`（地址/运算/规范化）+ 3 个私有件（`features.js` 索引/顺序/过滤器、`address.js` 地址编解码、`geometry.js` 几何底座）
-- `l4-tools` 4 个：`index.js`（工具切换）+ `select.js`（选择工具）+ `box-select.js` + `assumed-decorate.js`（**临时**，波次 2 换 `l2-scene/decorate.js`）
-- `l5-commands` 1 个：`common.js`（移动要素 / 移动节点 / 删除）
+- `l4-tools` 6 个：`index.js`（工具切换）+ `select.js` + `pen.js` + `node-edit.js` + `box-select.js` + `assumed-decorate.js`（**临时**，波次 2 换 `l2-scene/decorate.js`）
+- `l5-commands` 5 个：`common.js` + `road.js`（拆分/合并/反转/简化/草稿提交）+ `road-nodes.js` + `ranges.js`（§10.6 区间映射）+ `junction.js`（D20 下标同步）
 - `l5-store` 1 个：`index.js`（project 唯一持有者 + 事务 + 撤销/重做 + 过滤器粘住 + 吸附开关）
-- `l6-ui` 4 个：`bus.js` + `toolbar.js` + `statusbar.js` + `input.js`（指针 / 键盘 / 空格·中键平移）
+- `l6-ui` 4 个：`bus.js` + `toolbar.js` + `statusbar.js` + `input.js`（指针 / 右键 / 键盘 / 空格·中键平移）
 - `l0-geom` 7 个：vector / view / bezier / polyline / simplify / polygon / offset（+ `polyline.offsetPolyline`）
 - `l0-model` 4 个：schema（+normalize/elements）、nodes、ids、catalog
 - `l0-spatial` 2 个：index（rbush）、grid；`l0-history` 1 个：snapshot
 - `l1-*` 10 个：lod（levels / pick）、profile（lanes / section）、derive（caps / overlap）、
   style（resolve / width）、layout（text / road-label）
 - `l3-backend` 3 个：canvas（+ text-path）、**svg**、**bitmap**
-- **测试：704 passed / 40 files**（E-1 59 条 + E-2 26 条 + E-3 47 条）；`road-lab` 35 条断言 35 PASS / 0 FAIL / **2 PENDING**；
-  `vite build` 44 modules / 98.12 kB、无警告（E 线已接进 `main.js`）
+- **测试：773 passed / 44 files**（E-1 59 + E-2 26 + E-3 47 + E-4 69）；`road-lab` 35 条断言 35 PASS / 0 FAIL / **2 PENDING**；
+  `vite build` 58 modules / 133.08 kB、无警告（E 线已接进 `main.js`）
+- **E-4 端到端**（CDP 真浏览器，`docs/changes/2026-12-03-E线-E4-钢笔与节点编辑.md`）：钢笔 3 点 + Enter → 新路 1 步；
+  第 3 点吸附到桥段（目标路插点 + junction）；节点工具右键+Shift 插点；Ctrl+Z×2 回滚；出图 `e4-pen-draft.png` / `e4-pen-road.png` / `e4-node-edit.png`
 - **E-3 端到端**（CDP 真浏览器，`docs/changes/2026-12-03-E线-E3-选择工具.md`）：点选 → 拖 40 px（1 步历史）→ Ctrl+Z 回原地 →
   Ctrl 框选 5 条 → 滚轮缩放 → Esc 清空；出图 `docs/changes/images/e3-select.png` / `e3-box-select.png`
 - 路名出图：`tools/label-proof.html` → `docs/changes/images/d13-label-proof.png`（无头 Chrome 截图，4 格）
@@ -43,8 +45,10 @@
 同文本 180 px 去重、0.6 em 窗口内累计转角 ≤22.5°、挤不下就丢；
 `DrawItem` 的 text 允许 `geometry.type='polyline'`（逐字沿路，后端 `text-path.js` 画）。
 
-**⚠ D14 / D15 是路口的两条“先记着、未实现”的决策**：
+**⚠ D14 / D20 是路口的两条决策（D14 原则，D20 存储）**：
 - **D14**：视觉交叉（X/立交）**不插节点**；只有拓扑连接（T/并入/connect）才插，并记录 provenance，删除时 heal。
+- **D20**：provenance = `Project.junctions` + 存档 **v5**：`{id, level, members[{road,node}], inserted[{road,node,t}]}`；
+  插/删/反转/拆分/合并/闭环轮转都同步下标；`inserted.t` 是 E-7 heal 反算原曲线的钥匙。
 - **D15**：端帽按端拆 item（共享节点 butt / 自由端 round）；路口面只做同 level 共享节点，
   颜色按四档取高档路的 `fill`，层序是「路口 casing → 道路 casing → 路口 surface → 道路 surface」。
   实现排波次 2（`build`/`sort`），**不要**在 `fake-build` 里先糊一版。
@@ -63,7 +67,7 @@
 
 ## 下一步（下一个对话从这里开始）
 
-**E-1 / E-2 / E-3 已完成（2026-12-03）；下一个对话做 E-4（pen 吸附 + 圆模式、node-edit、road 命令）。**
+**E-1…E-4 已完成（2026-12-03）；下一个对话做 E-5（区域工具 + 区域命令）。**
 
 **先读 [`操作层规范.md`](操作层规范.md)** —— 选择 / 拖动 / 框选 / 精细 / 修路 / 圆弧全部在里面定死了；
 **规范没写到的交互 = 没有这个功能**，不要临场发明。子批划分见 `PROGRESS.md` 的 E 线表（E-1…E-7）。
@@ -73,19 +77,18 @@
 | 1 | ✅ **E-1** `l4-hit`（`index.js` 命中 + `geometry.js` 私有底座 + `selection.js` 地址/运算/规范化） | 纯函数、零依赖，已单测出全绿（59 条） |
 | 2 | ✅ **E-2** `l5-store`（状态 + 事务 + 撤销 + 过滤器；自动保存按 §0.6 不做） | 工具层要 dispatch/重绘，必须先有它（26 条） |
 | 3 | ✅ **E-3** select 工具 + common 命令 + 最小 UI + `main.js` 接线 | **第一个能用的里程碑**（选中/拖/撤销/缩放，47 条 + CDP 端到端） |
-| 4 | **E-4** pen（吸附 + 圆模式）+ node-edit + road 命令 | **第二个里程碑**（能画一条路、能改点和手柄） |
-| 5 | E-5…E-7 | 区域 / 其余工具 / 连接 heal |
+| 4 | ✅ **E-4** pen（吸附 + 圆模式）+ node-edit + road 命令 + 契约 v5（D20） | **第二个里程碑**（能画一条路、能改点和手柄，69 条 + CDP 端到端） |
+| 5 | **E-5** 区域工具 + 区域命令（新建/增添/擦除/洞） | 能画地块、挖洞、擦除 |
 | 6 | 波次 2：`build` + `cull` / `sort` / `decorate` + 接线 | **合流只接线**，把 A/B/C/D/E 接起来 |
 | 7 | `l1-derive/junction.js`（D15） | 路口面；依赖 sort 的 4 段层序，放波次 2 |
 
-**⚠ E-4 之前必须先定两件事**（否则钢笔插的共享节点没人认领，会重犯旧工程的孤儿点 bug）：
-1. **D14 的 provenance 存储形状**（建议 `Project.junctions` + 存档 v5）；
-2. **合并两条路时保留谁的 id**（`ids.js` 的计数器 vs 命令纯函数，Q4）。
+**已定（D20）**：`Project.junctions` + 存档 v5，`inserted.t` 供 E-7 heal 反算原曲线；
+合并 id 沿用 **D19**（数字小的胜）。E-4 已实现并同步下标，E-5 起不要再改这个形状。
 
 **开工前必看**：
 - **[`操作层规范.md`](操作层规范.md)** —— E 线的实现依据（选择矩阵 / 时间轴 / 粒度阶梯 / 圆模式 / 验收清单）
-- `决策记录.md` 的 **D18**（选择与操作）、**D19**（圆模式 + 6.6 砍项），以及 **D12**（车道模型）、**D13**（路名）、
-  **D14**（路口拓扑）、**D15**（路口渲染）、**D16**（SVG 文字）、**D17**（SVG 范围 / 金字塔选级）、D4、D8
+- `决策记录.md` 的 **D18**（选择与操作）、**D19**（圆模式 + 6.6 砍项）、**D20**（路口 provenance / v5），以及 **D12**（车道模型）、**D13**（路名）、
+  **D14**（路口拓扑原则）、**D15**（路口渲染）、**D16**（SVG 文字）、**D17**（SVG 范围 / 金字塔选级）、D4、D8
 - 本文件「严禁」里的**编码坑**（PowerShell 会把中文写坏）
 - 出图自检模板：`tools/lane-proof.html`（车道）、`tools/label-proof.html`（路名）、`tools/junction-proof.html`（路口）、
   `tools/svg-proof.html`（两个后端像素对照）、`tools/bitmap-proof.html`（位图金字塔）
@@ -99,7 +102,7 @@
 | B 数据 | `l0-model/` `l0-spatial/` `l0-history/` | 节点增删反转（spans 跟随）/ id / 类别目录 / 空间索引 / 撤销快照 | ✅ 6/6 |
 | C 派生 | `l1-*` | 从 `Project` 算绘制数据：LOD / 车道 / 端帽 / 重叠 / 样式 / 宽度 / 文字 | ✅ 10/10（+ D15 两项追加） |
 | D 后端 | `l3-backend/svg` `bitmap` | 线描 SVG / 位图金字塔 | ✅ 2/2（+ canvas） |
-| E 交互 | `l4-hit` `l4-tools` `l5-commands` `l5-store` `l6-ui` | 命中 / 工具 / 命令 / 状态 / 界面（**D7：不提前**） | E-1…E-3 完成 |
+| E 交互 | `l4-hit` `l4-tools` `l5-commands` `l5-store` `l6-ui` | 命中 / 工具 / 命令 / 状态 / 界面（**D7：不提前**） | E-1…E-4 完成 |
 
 ## 开工前必读（按顺序，别跳）
 
@@ -135,9 +138,9 @@
 ```bash
 cd neo
 npm install --cache .npm-cache --ignore-scripts    # 沙箱环境需要这两个参数
-npm test                                            # 当前应 704 passed
+npm test                                            # 当前应 773 passed
 npm run lab                                         # 生成 road-lab（gitignore 里，换机器要跑）
-npm run build                                       # 当前 44 modules / 98.12 kB、无警告
+npm run build                                       # 当前 58 modules / 133.08 kB、无警告
 ```
 
 > 测试配置在独立的 `vitest.config.js`（`pool: threads` + `preserveSymlinks`）。
@@ -148,7 +151,7 @@ npm run build                                       # 当前 44 modules / 98.12 
 
 ## 验收
 
-- `npm test` 全绿（当前 704 项）
+- `npm test` 全绿（当前 773 项）
 - `node tools/make-road-lab.mjs` 仍 0 FAIL（当前 35 PASS / 2 PENDING）
 - 单文件 ≤600 行；文件头写清「为什么手写 / 与库的边界 / 规则 4 的可观测数据」
 

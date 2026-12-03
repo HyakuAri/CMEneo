@@ -25,8 +25,12 @@ import { createCanvasBackend } from './l3-backend/canvas.js'
 import { createStore } from './l5-store/index.js'
 import { createToolManager } from './l4-tools/index.js'
 import { createSelectTool } from './l4-tools/select.js'
+import { createPenTool } from './l4-tools/pen.js'
+import { createNodeEditTool } from './l4-tools/node-edit.js'
 import { selectionDecorations } from './l4-tools/assumed-decorate.js'
 import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand } from './l5-commands/common.js'
+import { commitDraftCommand, splitRoadCommand } from './l5-commands/road.js'
+import { deleteNodeCommand, insertPointCommand, setNodeHandlesCommand, setNodeTypeCommand } from './l5-commands/road-nodes.js'
 import { createBus } from './l6-ui/bus.js'
 import { createToolbar } from './l6-ui/toolbar.js'
 import { createStatusbar } from './l6-ui/statusbar.js'
@@ -186,7 +190,33 @@ async function main() {
     getScene: () => lastScene,
     onOverlayChange: () => requestRedraw(),
   })
+
+  const nodeEditTool = createNodeEditTool({
+    ctx: store,
+    commands: {
+      insertPoint: insertPointCommand,
+      deleteNode: deleteNodeCommand,
+      setHandles: setNodeHandlesCommand,
+      setNodeType: setNodeTypeCommand,
+      moveNodes: moveNodesCommand,
+      splitRoad: splitRoadCommand,
+    },
+    getView: () => view,
+    getScene: () => lastScene,
+    onOverlayChange: () => requestRedraw(),
+  })
+
+  const penTool = createPenTool({
+    ctx: store,
+    commands: { commitDraft: commitDraftCommand },
+    getView: () => view,
+    getScene: () => lastScene,
+    onOverlayChange: () => requestRedraw(),
+  })
+
   tools.register(selectTool)
+  tools.register(nodeEditTool)
+  tools.register(penTool)
   tools.activate('select')
 
   const toolbar = createToolbar({ mount: app, bus })
@@ -240,6 +270,16 @@ async function main() {
   bus.on('action', ({ action } = {}) => {
     if (action === 'select') {
       tools.activate('select')
+      requestRedraw()
+      return
+    }
+    if (action === 'pen') {
+      tools.activate('pen')
+      requestRedraw()
+      return
+    }
+    if (action === 'node-edit') {
+      tools.activate('node-edit')
       requestRedraw()
       return
     }

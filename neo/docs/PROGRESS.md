@@ -2,12 +2,12 @@
 
 > **怎么看**：一个「波次」= 交接文档第 8 章的一个阶段；每行末尾的 `l` = 这件事落在哪个层（代码目录）。
 > 勾选状态只有三种：`- [x]` 完成（写完成日期）/ `- [ ]` 未开始 / `- [~]` 进行中。
-> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2 完成；E 线 E-1 / E-2 / E-3 完成**
+> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2 完成；E 线 E-1 / E-2 / E-3 / E-4 完成**
 > （A/B 2026-12-01；C 2026-12-02：D12 车道模型 + D13 路名规则；D 2026-12-03：SVG + 位图金字塔，D14/D15 路口决策已记、未实现；
-> **E-1 / E-2 / E-3 2026-12-03**：命中与选择、状态中心、选择工具 + 最小 UI，CDP 端到端跑通"选中 / 拖动 / 撤销 / 框选 / 缩放"）。
+> **E-1~E-4 2026-12-03**：命中与选择、状态中心、选择工具 + 最小 UI、钢笔 + 节点编辑 + 道路命令；D14 provenance 落成 **D20 / 存档 v5**）。
 > **E 线按已冻结的操作层规范实现**（2026-12-03：D18 选择/拖动/框选/精细/过滤器、D19 圆模式 + 道路专项砍项）。
-> **下一步 E 线 E-4（pen + node-edit + road 命令）；E 之后波次 2 只做合流。**
-> 报告：[A 线](changes/2026-12-01-波次1-A线.md) · [A 线收尾](changes/2026-12-01-波次1-A线-收尾.md) · [B 线](changes/2026-12-01-波次1-B线.md) · [C 线](changes/2026-12-02-C线-标注与派生.md) · [D 线](changes/2026-12-03-D线-后端.md) · [E-1](changes/2026-12-03-E线-E1-命中与选择.md) · [E-2](changes/2026-12-03-E线-E2-状态中心.md) · [E-3](changes/2026-12-03-E线-E3-选择工具.md) · [操作层规范](操作层规范.md)
+> **下一步 E 线 E-5（区域工具 + 区域命令）；E 之后波次 2 只做合流。**
+> 报告：[A 线](changes/2026-12-01-波次1-A线.md) · [A 线收尾](changes/2026-12-01-波次1-A线-收尾.md) · [B 线](changes/2026-12-01-波次1-B线.md) · [C 线](changes/2026-12-02-C线-标注与派生.md) · [D 线](changes/2026-12-03-D线-后端.md) · [E-1](changes/2026-12-03-E线-E1-命中与选择.md) · [E-2](changes/2026-12-03-E线-E2-状态中心.md) · [E-3](changes/2026-12-03-E线-E3-选择工具.md) · [E-4](changes/2026-12-03-E线-E4-钢笔与节点编辑.md) · [操作层规范](操作层规范.md)
 
 图例：`l0` 地基（几何/数据/空间/历史）· `l1` 派生（LOD/断面/端帽/宽度/标注）· `l2` 场景 · `l3` 画布后端 · `l4` 工具与命中 · `l5` 命令与状态 · `l6` 界面
 
@@ -210,26 +210,27 @@
 > | E-1 | ✅ 选择纯函数：命中（`l4-hit/index.js` + 私有 `geometry.js`）+ 地址/运算/规范化（`l4-hit/selection.js`） | 可完全单测，无 UI（2026-12-03 完成） |
 > | E-2 | ✅ `l5-store`：状态 + 事件 + 撤销（拖拽 = 一次事务）+ 过滤器状态 | 撤销能跑（2026-12-03 完成） |
 > | E-3 | ✅ `l4-tools/select` + `l5-commands/common` + `l6-ui/{bus,toolbar,statusbar,input}` + `main.js` 接线 | **能选中、能拖、能撤销、能缩放**（2026-12-03 完成，CDP 端到端验证） |
-> | E-4 | `l4-tools/pen`（含吸附、圆模式）+ `node-edit` + `l5-commands/road`（拆分/合并/反转/简化） | **能画一条路、能改它的点和手柄** |
+> | E-4 | ✅ `l4-tools/pen`（吸附 + 圆模式）+ `node-edit` + `l5-commands/road`（拆分/合并/反转/简化）+ 契约 **v5 junctions**（D20） | **能画一条路、能改它的点和手柄**（2026-12-03 完成，CDP 端到端验证） |
 > | E-5 | `l4-tools/region` + `l5-commands/region`（新建/增添/擦除/洞） | 能画地块、挖洞、擦除 |
 > | E-6 | `l4-tools/{box-select,rail,poi,text,measure}` + `l6-ui/panels` | 功能齐 |
 > | E-7 | 连接/断开 + heal（D14，依赖 provenance 形状）+ 收尾 | 修路的"接头"闭环 |
 >
-> **E-4 之前必须先定**：D14 的 provenance 存储形状（建议 `Project.junctions` + 版本 v5）；
-> 合并两条路时保留谁的 id（Q4 的 id 策略）—— 否则钢笔插的点没人认领，会重犯旧工程的孤儿点 bug。
+> **D14 / D20 已定**：`Project.junctions` + 存档 **v5**，形状 `{id, level, members[{road,node}], inserted[{road,node,t}]}`；
+> 合并 id 沿用 **D19**（数字小的胜）。E-4 已按此实现（插点/拆分/合并/反转都同步下标）；E-7 的 heal 按 `inserted.t` 反算原曲线。
 
-**E-1 / E-2 / E-3 实测（2026-12-03）**
+**E-1 / E-2 / E-3 / E-4 实测（2026-12-03）**
 
 | 项 | 数字 |
 |---|---|
-| 测试 | 40 files / **704 passed**（E-1 3 files / 59 条；E-2 1 file / 26 条；E-3 5 files / 47 条） |
-| 单文件行数 | `l4-hit` 475/298/521（+ 私有 features 170 / address 115）· `l5-store` 419 · `l4-tools/select` 459 · `l5-commands/common` 293 · `main.js` 334（≤600） |
+| 测试 | 44 files / **773 passed**（E-1 59 · E-2 26 · E-3 47 · E-4 69） |
+| 单文件行数 | `l4-hit` 475/298/521（+ features 170 / address 115）· `l5-store` 419 · `l4-tools` select 459 / pen 545 / node-edit 498 / decorate 410 · `l5-commands` road 546 / junction 221 · `main.js` 374（≤600） |
 | 命中成本（`road-lab` 200 路 / 416 节点） | 要素级 **0.21 ms** · 子级 0.15 ms · 框选全视口 0.16 ms |
 | 命中成本（`007-dense-10k` 1000 路 / 10k 节点） | 要素级 **0.93 ms** · 子级 1.61 ms · 框选 1.19 ms |
 | 事务 | 拖动中 N 次 `dispatch` → 历史 **1 步**；`undo` 一次回到拖动前（同一 `Project` 对象） |
 | 过滤器粘住 | 关掉「区域」→ 写 `neo.filters.v1` → 新 store 读回同一状态（不进存档） |
 | **E-3 端到端（CDP 真浏览器）** | 点选 `road_e` → 拖 40 px **0.525 km**（1 步历史）→ Ctrl+Z 回原地 → Ctrl 框选 **5 条** → 滚轮 76.1→109.1 px/km → Esc 清空；**0 报错** |
-| build | 44 modules / 98.12 kB（E 线已接进 `main.js`；E-1/E-2 时是 19 / 39.45 kB） |
+| **E-4 端到端（CDP 真浏览器）** | 钢笔 3 点 + Enter → 新路 **1 步**；第 3 点吸附到桥段 → 目标路插点 + junction；节点工具右键+Shift 插点 3→4 点；Ctrl+Z×2 回到 2 条路；**0 报错** |
+| build | 58 modules / 133.08 kB（E-1/E-2 时 19 / 39.45 kB；E-3 时 44 / 98.12 kB） |
 
 > 命中是"逐条全量扫"的成本，按下/抬起可接受；**hover 高亮或 10 万要素**要先接 `l0-spatial` 预筛（波次 2），
 > `hitTest` / `boxTest` 已留 `options.index` / `options.order` 口子。
@@ -240,8 +241,8 @@
 - [x] `l4-tools/select.js` **选择工具**（4 px / 单击三档 / 再点进子级 / 拖动事务 / Shift 精细 / Ctrl 15° / 框选 / Esc 回滚） · l4-tools · 2026-12-03
 - [x] `l4-tools/box-select.js` 框选（`Ctrl` 入口、4 px 优先级、上限 2000、粒度复位） · l4-tools · 2026-12-03
 - [x] `l4-tools/assumed-decorate.js` 选中高亮 / 框选预览（**临时**，波次 2 由 `l2-scene/decorate.js` 取代） · l4-tools · 2026-12-03
-- [ ] `l4-tools/pen.js` 钢笔（角点/平滑点/橡皮筋/吸附/续绘/合并/闭合 + 圆模式 §9–§10） · l4-tools
-- [ ] `l4-tools/node-edit.js` 节点编辑（手柄拖动、右键+Shift 插点 / 右键+Alt 删点、`C`/`S` 切点型 §6.5–6.7） · l4-tools
+- [x] `l4-tools/pen.js` 钢笔（草稿栈 / 吸附 12px / 圆模式 R·Ctrl·360° / 续绘·合并·闭合 §9–§10） · l4-tools · 2026-12-03
+- [x] `l4-tools/node-edit.js` 节点编辑（手柄拖动 / 拖节点 Alt 解体 / 右键+Shift 插点 / 右键+Alt 删点 / `C`·`S` §6.5–6.7） · l4-tools · 2026-12-03
 - [ ] `l4-tools/region.js` 区域（新建/增添/擦除/洞） · l4-tools
 - [ ] `l4-tools/rail.js` 铁路 · l4-tools
 - [ ] `l4-tools/poi.js` POI · l4-tools
@@ -249,14 +250,16 @@
 - [ ] `l4-tools/measure.js` 测量 · l4-tools
 - [ ] `l5-commands/index.js` 命令总线（纯函数换新对象） · l5-commands
 - [x] `l5-commands/common.js` 通用命令（移动要素 / 移动节点 / 删除；锁定跳过、结构共享） · l5-commands · 2026-12-03
-- [ ] `l5-commands/road.js` 道路命令（拆分/合并/反转/简化/平滑/断面应用） · l5-commands
+- [x] `l5-commands/road.js` 道路命令（拆分 / 合并 / 反转 / 简化 + 草稿提交；数字小 id 胜、spans 重叠拒绝） · l5-commands · 2026-12-03
+- [x] `l5-commands/{ranges,junction,road-nodes}.js` 区间映射（§10.6 唯一一份）/ junction 下标同步（D20）/ 点级编辑 · l5-commands · 2026-12-03
 - [ ] `l5-commands/region.js` 区域命令（布尔/洞/多块） · l5-commands
 - [ ] `l5-commands/rail.js` 铁路命令 · l5-commands
 - [x] `l5-store/index.js` 状态中心（`project` 唯一持有者，B6）+ 事务（拖拽 = 1 步）+ 撤销/重做 + 过滤器二级粘住 + 吸附开关；**自动保存 ❌** 按规范 §0.6 不在本批 · l5-store · 2026-12-03
 - [x] `l6-ui/bus.js` 事件总线（`state` / `action` 两个临时频道） · l6-ui · 2026-12-03
-- [x] `l6-ui/toolbar.js` 工具栏（选择 / 撤销 / 重做 / 放大 / 缩小 / 适合画面） · l6-ui · 2026-12-03
+- [x] `l6-ui/toolbar.js` 工具栏（选择 / 钢笔 / 节点 / 撤销 / 重做 / 放大 / 缩小 / 适合画面） · l6-ui · 2026-12-03
 - [x] `l6-ui/statusbar.js` 状态栏（选区摘要 / 吸附 / 拖动中 / 工具提示） · l6-ui · 2026-12-03
-- [x] `l6-ui/input.js` 输入接线（指针 / 键盘 / 空格·中键平移；滚轮留在 main） · l6-ui · 2026-12-03
+- [x] `l6-ui/input.js` 输入接线（指针 / 右键 / 键盘 / 空格·中键平移；滚轮留在 main） · l6-ui · 2026-12-03
+- [x] 契约 **v5**：`Project.junctions`（D20）+ `l0-geom/arc.js`（弧→贝塞尔，D19）+ `insertNodeAtT(closed)` · l0/l2 · 2026-12-03
 - [ ] `l6-ui/panels/` 图层面板（自动分类 ≤40 行 DOM）+ 属性 + 样式 · l6-ui
 - [ ] `l6-ui/dialogs/` 导出/校准/确认对话 · l6-ui
 

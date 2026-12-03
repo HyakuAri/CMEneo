@@ -29,7 +29,8 @@
  * | 1 | 旧工程存档 | `preset/width/fill/stroke` 平铺、`nodeStyles`、stride 3/5 |
  * | 2 | neo 第一版 | `category` + `style{}` + `styleRanges[]` + `nameCustom` |
  * | 3 | neo 断面版（已废弃） | v2 + `profile` + `spans`；`profile` 已被决策 D12 删除 |
- * | 4 | neo 车道版（当前） | `lanes{count, divided, separator}` + `attach`；见决策 D12 |
+ * | 4 | neo 车道版 | `lanes{count, divided, separator}` + `attach`；见决策 D12 |
+ * | 5 | neo 路口版（当前） | v4 + `junctions[]`（连接 provenance，D14 / D20） |
  *
  * 第 4.1 节的 typedef 写的是 `version: 2`，而第 4.8 节的完整示例是 `"version": 3`；
  * 本文档以 4.8 的示例为准，并保留 v2 / v3 作为可载入的中间版本，见 `l0-model/schema.js` 的 `migrate()`。
@@ -55,12 +56,13 @@
 /**
  * 地图存档根对象。
  * @typedef {Object} Project
- * @property {number} version               当前为 3，见文件头版本表
+ * @property {number} version               当前为 5，见文件头版本表
  * @property {Crs} crs
  * @property {Extent} extent                地图范围（km）
  * @property {Road[]} roads
  * @property {Region[]} regions
  * @property {Rail[]} rails
+ * @property {Junction[]} junctions         拓扑连接的 provenance（D14 / D20）；视觉交叉**不落盘**
  * @property {Poi[]} pois
  * @property {TextNote[]} texts             纯净文字注记（独立实体，不是标签）
  * @property {Style[]} styles               用户自定义样式（内置预设样式不存盘）
@@ -283,6 +285,27 @@
  * @typedef {Object} AttachEnd
  * @property {string} road                 被接入的道路 id
  * @property {'L'|'R'} side                该路的左 / 右车行道
+ */
+
+/* ============================================================
+ * Junction —— 拓扑连接的 provenance（决策 D14 / D20）
+ * ============================================================ */
+
+/**
+ * 一个拓扑连接（T 口 / 并入 / 显式 connect）。**视觉交叉不产生记录**（D14）。
+ *
+ * 数据真相：共享节点仍是 N 个坐标相同的节点；本记录只说"谁和谁在这里连、谁插的点"，
+ * 用于删除成员时**解散并把目标路的两段合并回去**（E-7 heal，D14.2-3）。
+ *
+ * 不变量：
+ * - `members[].node` 是各成员路**当前**的节点下标；成员节点坐标相同（1e-6）且 `level` 相同；
+ * - `inserted[]` 只记"由吸附插出来的"节点：`t` 是原段上的 de Casteljau 参数（heal 反算原曲线用）；
+ * - 引用的路被删掉后**不算错**：命令层在删除时先解散（E-7 实现 heal，E-4 只负责写记录）。
+ * @typedef {Object} Junction
+ * @property {string} id                   `junction_1`（id 规则同道路，`ids.js` 统一发号）
+ * @property {-1|0|1} level                同 level 才成立（D15：路口面只做同层）
+ * @property {Array<{road:string, node:number}>} members   成员路在路口的节点
+ * @property {Array<{road:string, node:number, t:number}>} inserted  吸附插入的节点（t ∈ [0,1]）
  */
 
 /* ============================================================
