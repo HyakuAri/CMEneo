@@ -338,13 +338,18 @@
  * @property {string} [text]                仅 kind='text'：要绘制的字符串
  * @property {string} [imageId]             仅 kind='icon'/'image'：引用 Scene.images 里的 id
  * @property {number[]} [transform]         世界坐标仿射矩阵 `[a,b,c,d,e,f]`；
- *                                          text 只取旋转分量 `atan2(b, a)`（位置/字号另算）
+ *                                          **仅 text + point / icon** 取旋转分量 `atan2(b, a)`
+ *                                          （位置/字号另算）；text + polyline 忽略它
  */
 
 /**
  * 绘制几何。
  * `points` 一律 stride 7：`polyline` 忽略手柄；`bezier` 用手柄生成 C 曲线；
  * `polygon` 闭合填充；`point` 只取前两个数（icon/text 的锚点）。
+ *
+ * **决策 D13**：`kind='text'` 允许 `type='polyline'` —— 语义是「从路径起点逐字排字，
+ * 每个字沿局部切线旋转」（`l1-layout/road-label` 产出，`canvas.js` 的 textPath 分支消费）。
+ * 字距按 `measureText` 累加、整段居中于路径；路径由标签模块裁成「正好一个标签长」。
  * @typedef {Object} DrawItemGeometry
  * @property {'polyline'|'polygon'|'bezier'|'point'} type
  * @property {number[]} points

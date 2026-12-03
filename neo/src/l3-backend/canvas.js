@@ -17,6 +17,7 @@
  */
 
 import { createStats, isDebug, log, now, warn } from '../debug.js'
+import { drawTextAlongPath } from './text-path.js'
 
 /** 节点 stride（第 4.6 节：契约固定 7 个数一节点，后端只读不解释） */
 const STRIDE = 7
@@ -247,8 +248,14 @@ export function createCanvasBackend({ canvas, dpr = 1, background = null } = {})
       st.count('emptyText')
       return
     }
+    const geometry = item.geometry
+    if (geometry && geometry.type === 'polyline' && Array.isArray(geometry.points) && geometry.points.length >= 2 * STRIDE) {
+      // 沿路逐字（D13）：实现在 `text-path.js`，避免本文件越过 600 行上限
+      drawTextAlongPath(ctx, item, view, st, { pixelRatio, font: DEFAULT_FONT })
+      return
+    }
     const style = item.style
-    const points = item.geometry?.points
+    const points = geometry?.points
     if (!Array.isArray(points) || points.length < 2) {
       st.count('emptyGeometry')
       return
@@ -481,6 +488,7 @@ export function createCanvasBackend({ canvas, dpr = 1, background = null } = {})
       strokes: counters.strokes ?? 0,
       fills: counters.fills ?? 0,
       texts: counters.texts ?? 0,
+      glyphs: counters.glyphs ?? 0,
       icons: counters.icons ?? 0,
       images: counters.images ?? 0,
       skipped:
@@ -488,7 +496,8 @@ export function createCanvasBackend({ canvas, dpr = 1, background = null } = {})
         (counters.unknownKind ?? 0) +
         (counters.invisible ?? 0) +
         (counters.iconFallback ?? 0) +
-        (counters.imagePending ?? 0),
+        (counters.imagePending ?? 0) +
+        (counters.textOverflow ?? 0),
       byKind: { ...byKind },
       ms: Math.round(ms * 100) / 100,
       fps: Math.round(fpsEma * 10) / 10,

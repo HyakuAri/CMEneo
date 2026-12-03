@@ -40,6 +40,7 @@ function createFakeCtx() {
     rotate: (...a) => calls.push(['rotate', ...a]),
     fillText: (...a) => calls.push(['fillText', ...a]),
     strokeText: (...a) => calls.push(['strokeText', ...a]),
+    measureText: (s) => ({ width: Array.from(String(s)).length * 8 }),
     drawImage: (...a) => calls.push(['drawImage', ...a]),
   }
   return ctx
@@ -309,6 +310,40 @@ describe('绘制通路', () => {
     )
     const rotate = only(canvas.ctx.calls, 'rotate')[0]
     expect(rotate[1]).toBeCloseTo(Math.PI / 2, 12)
+  })
+
+  it('textPath（D13）：逐字排、每字一个 rotate，先 stroke 后 fill', () => {
+    const canvas = createFakeCanvas()
+    const backend = createCanvasBackend({ canvas })
+    // 世界 0..1 km、scale 1000 → 屏幕 1000 px；3 个字 × 8 px = 24 px，整段居中
+    const points = []
+    for (let i = 0; i <= 10; i++) {
+      const x = i / 10
+      points.push(x, 0.5, 0, x, 0.5, x, 0.5)
+    }
+    const stats = backend.render(
+      makeScene([
+        {
+          key: 'label:road_1:0:0',
+          kind: 'text',
+          z: [4],
+          geometry: { type: 'polyline', points, closed: false },
+          style: style({ fill: '#333333', stroke: '#FFFFFF', width: 3 }),
+          text: '中山路',
+        },
+      ]),
+    )
+    expect(stats.texts).toBe(1)
+    expect(stats.glyphs).toBe(3)
+    expect(only(canvas.ctx.calls, 'fillText').map((c) => c[1])).toEqual(['中', '山', '路'])
+    // 两遍：所有 strokeText 都在第一个 fillText 之前
+    const firstFill = canvas.ctx.calls.findIndex((c) => c[0] === 'fillText')
+    const lastStroke = canvas.ctx.calls.map((c, i) => (c[0] === 'strokeText' ? i : -1)).filter((i) => i >= 0).pop()
+    expect(lastStroke).toBeLessThan(firstFill)
+    const translates = only(canvas.ctx.calls, 'translate')
+    expect(translates).toHaveLength(6) // 3 字 × 2 遍
+    expect(translates[0][1]).toBeGreaterThan(480) // 居中：(1000 − 24) / 2 + 4
+    expect(translates[1][1]).toBeGreaterThan(translates[0][1])
   })
 
   it('icon：缺图时画确定性占位并计数（不静默）', () => {

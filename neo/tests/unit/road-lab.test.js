@@ -37,22 +37,18 @@ describe('road-lab：断言全绿（第 8 章"三层判定"的第一、二层）
     expect(failed).toBe(0)
   })
 
-  it('pending 只有依赖后续波次的那几条（不会悄悄多出来）', () => {
+  it('pending 只有依赖后续波次的那些（不会悄悄多出来）', () => {
     const pendingNames = results.filter((r) => r.pending).map((r) => `${r.zone}/${r.name}`)
     expect(pendingNames.sort()).toEqual(
       [
         // B 区：simplify 已实现，但 tools 里的断言接线留到波次 2
         'B/简化后最大偏差 ≤ 阈值',
-        // 端帽压制（坑 7 / 坑 9）在 l1-derive，属 C 线后续批次
-        'D/进入内部端 cap=butt、无双重描边',
-        'F/重叠区挖空、桥下无露边',
-        'G/匝道起点 cap=butt（无圆头凸起）',
         // 合并命令在 l5-commands（E 线）
         'H/相接合并成一条（命令语义）',
       ].sort(),
     )
-    // D12 之后 A 区（casing 宽）与 E 区（车道组合）已由真实实现接管，不再 PENDING
-    expect(pending).toBe(5)
+    // 2026-12-02：端帽（caps）、跨层求交（overlap）已由真实实现接管，D / F / G 三条转 PASS
+    expect(pending).toBe(2)
   })
 
   it('F 区跨层顺序：隧道整条 < 地面路整条 < 桥整条（覆盖包括 casing）', () => {

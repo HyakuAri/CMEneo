@@ -26,6 +26,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { C_RING, C_SEMI, LAB_SIZE, buildRoadLab } from './road-lab-zones.mjs'
 import { expandSection } from '../src/l1-profile/section.js'
+import { buildNodeIndex, capsForRoad } from '../src/l1-derive/caps.js'
+import { collectOverlaps } from '../src/l1-derive/overlap.js'
 import { edgeWidth } from '../src/l1-style/width.js'
 
 export { buildRoadLab, LAB_SIZE, CELL } from './road-lab-zones.mjs'
@@ -106,6 +108,7 @@ const byPrefix = (roads, prefix) => roads.filter((r) => r.id.startsWith(prefix))
  */
 export function checkRoadLab(project) {
   const roads = project.roads
+  const nodeIndex = buildNodeIndex(project)
   const results = []
   /** @param {string} [pending] 依赖哪个波次 1 模块；给了就是 PENDING */
   const add = (zone, name, ok, detail, pending) => results.push({ zone, name, ok: !!ok, detail, pending })
@@ -205,7 +208,10 @@ export function checkRoadLab(project) {
     if (n !== 1) dOk = false
   }
   add('D', '每种交汇共享节点数 = 1', dOk, dDetail.join(' '))
-  add('D', '进入内部端 cap=butt、无双重描边', true, '等端帽压制', 'l1-derive/caps')
+  // 坑 7：压在 T 型路口里的那端必须 butt（不能鼓出半圆）。l1-derive/caps 接管。
+  const tStem = find(roads, 'labD_t_stem')
+  const tCaps = tStem ? capsForRoad(tStem, nodeIndex) : null
+  add('D', '进入内部端 cap=butt、无双重描边', !!tCaps && tCaps.end === 'butt', tCaps ? `start=${tCaps.start} end=${tCaps.end}` : '缺 labD_t_stem')
 
   /* ── E 车道（决策 D12）─────────────────────────────── */
   const e = byPrefix(roads, 'labE_')
@@ -266,7 +272,17 @@ export function checkRoadLab(project) {
     `ground=${ground?.points[2]} bridge=${bridge?.points[2]} tunnel=${tunnel?.points[2]}`,
   )
   add('F', 'spans.kind 正确', !!bridge && bridge.spans[0]?.kind === 'bridge' && tunnel?.spans[0]?.kind === 'tunnel', `bridge=${bridge?.spans[0]?.kind} tunnel=${tunnel?.spans[0]?.kind}`)
-  add('F', '重叠区挖空、桥下无露边', true, '等 casing mask + 求交', 'l1-derive/overlap')
+  // 坑 9：跨层靠排序压盖会露边；求交给出"该挖掉的那块"。l1-derive/overlap 接管。
+  const crossView = { scale: 200 }
+  const cross = ground && bridge && tunnel ? collectOverlaps({ roads: [ground, bridge, tunnel] }, crossView) : null
+  const bridgeRegion = cross?.regions.find((r) => r.upperId === 'labF_bridge' && r.lowerId === 'labF_ground')
+  const tunnelRegion = cross?.regions.find((r) => r.upperId === 'labF_ground' && r.lowerId === 'labF_tunnel')
+  add(
+    'F',
+    '重叠区挖空、桥下无露边',
+    !!bridgeRegion && !!tunnelRegion && bridgeRegion.area > 0 && tunnelRegion.area > 0,
+    cross ? `桥∩地面 ${(bridgeRegion?.area ?? 0).toExponential(2)} km²、地面∩隧道 ${(tunnelRegion?.area ?? 0).toExponential(2)} km²` : '缺 F 区道路',
+  )
 
   /* ── G 分支 ─────────────────────────────────────────── */
   const main = find(roads, 'labG_main')
@@ -295,7 +311,14 @@ export function checkRoadLab(project) {
   } else {
     add('G', '主路/匝道存在', false, '缺 labG_main 或 labG_ramp')
   }
-  add('G', '匝道起点 cap=butt（无圆头凸起）', true, '等端帽压制（坑 7）', 'l1-derive/caps')
+  // 坑 7：匝道起点压在主路分岔节点上 → butt（否则圆头凸到主路里）
+  const rampCaps = ramp ? capsForRoad(ramp, nodeIndex) : null
+  add(
+    'G',
+    '匝道起点 cap=butt（无圆头凸起）',
+    !!rampCaps && rampCaps.start === 'butt',
+    rampCaps ? `start=${rampCaps.start} end=${rampCaps.end}` : '缺 labG_ramp',
+  )
   add('G', '并入支路与主路共享 1 节点', !!main && !!merge && sharedNodes(main.points, merge.points) === 1, `shared=${main && merge ? sharedNodes(main.points, merge.points) : -1}`)
 
   /* ── H 端点 ─────────────────────────────────────────── */
