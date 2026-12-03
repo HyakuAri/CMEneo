@@ -27,7 +27,22 @@
  * ── 规则 4（可观测）────────────────────────────────────────────
  * `normalizeSelection()` 返回 `stats`：`{kept, duplicate, missing, locked, hidden, stale}`。
  * 不变量 5/6（锁定、地址失效"下次结算剔除并计数"）的证据就是这几个数。
+ *
+ * 地址编解码与条目构造在私有 `./address.js`，这里**转出**同名 API（对外仍是这一份）。
  */
+
+import {
+  entriesEqual,
+  featureEntry,
+  formatAddress,
+  nodeEntry,
+  parseAddress,
+  ringEntry,
+  ringNodeEntry,
+  segmentEntry,
+} from './address.js'
+
+export { entriesEqual, featureEntry, formatAddress, nodeEntry, parseAddress, ringEntry, ringNodeEntry, segmentEntry }
 
 /** 两级粒度（规范 §1） */
 export const LEVELS = ['feature', 'sub']
@@ -39,108 +54,8 @@ export const SUB_TYPES = ['segment', 'node', 'ring']
 export const BOX_SELECT_LIMIT = 2000
 
 /* ============================================================
- * 条目构造
+ * 要素级条目是否更深 / 选区 ID
  * ============================================================ */
-
-/**
- * 要素级条目。
- * @param {string} kind road / region / rail / poi / text / basemap
- * @param {string} id
- * @returns {{kind:string, id:string, type:'feature'}}
- */
-export function featureEntry(kind, id) {
-  return { kind, id, type: 'feature' }
-}
-
-/**
- * 段条目（`i → i+1`；闭合路末段是 `n-1 → 0`）。
- * @param {string} kind @param {string} id @param {number} seg
- */
-export function segmentEntry(kind, id, seg) {
-  return { kind, id, type: 'segment', seg }
-}
-
-/**
- * 节点条目。
- * @param {string} kind @param {string} id @param {number} node
- */
-export function nodeEntry(kind, id, node) {
-  return { kind, id, type: 'node', node }
-}
-
-/**
- * 环条目。`hole` 为 `null` 表示块的外环本体。
- * @param {string} kind @param {string} id @param {number} ring @param {number|null} [hole]
- */
-export function ringEntry(kind, id, ring, hole = null) {
-  const entry = { kind, id, type: 'ring', ring }
-  if (hole !== null && hole !== undefined) entry.hole = hole
-  return entry
-}
-
-/**
- * 环上的点条目。
- * @param {string} kind @param {string} id @param {number} ring @param {number} node @param {number|null} [hole]
- */
-export function ringNodeEntry(kind, id, ring, node, hole = null) {
-  const entry = { kind, id, type: 'node', node, ring }
-  if (hole !== null && hole !== undefined) entry.hole = hole
-  return entry
-}
-
-/* ============================================================
- * 地址：格式化 / 解析 / 比较
- * ============================================================ */
-
-/**
- * 条目 → 地址串。
- * @param {object} entry
- * @returns {string}
- */
-export function formatAddress(entry) {
-  if (!entry || typeof entry !== 'object') return ''
-  const kind = String(entry.kind ?? '')
-  const id = String(entry.id ?? '')
-  if (!kind || !id) return ''
-  let out = `${kind}:${id}`
-  if (entry.type === 'segment') out += `@s${entry.seg}`
-  if (entry.type === 'ring' || entry.ring !== undefined) {
-    out += `@k${entry.ring}`
-    if (entry.hole !== undefined && entry.hole !== null) out += `h${entry.hole}`
-  }
-  if (entry.type === 'node' || (entry.node !== undefined && entry.type !== 'ring')) out += `#n${entry.node}`
-  return out
-}
-
-const ADDRESS_RE = /^([a-z]+):([A-Za-z0-9_]+)(?:@s(\d+)|@k(\d+)(?:h(\d+))?)?(?:#n(\d+))?$/
-
-/**
- * 地址串 → 条目；不合法返回 `null`（不抛错，不变量 6）。
- * @param {string} address
- * @returns {object|null}
- */
-export function parseAddress(address) {
-  const m = ADDRESS_RE.exec(String(address ?? ''))
-  if (!m) return null
-  const kind = m[1]
-  const id = m[2]
-  if (m[3] !== undefined) return segmentEntry(kind, id, Number(m[3]))
-  const ring = m[4] !== undefined ? Number(m[4]) : null
-  const hole = m[5] !== undefined ? Number(m[5]) : null
-  const node = m[6] !== undefined ? Number(m[6]) : null
-  if (node !== null && ring !== null) return ringNodeEntry(kind, id, ring, node, hole)
-  if (node !== null) return nodeEntry(kind, id, node)
-  if (ring !== null) return ringEntry(kind, id, ring, hole)
-  return featureEntry(kind, id)
-}
-
-/**
- * 两个条目是否同一地址（`active ∈ entries`、去重、集合运算都用它）。
- * @returns {boolean}
- */
-export function entriesEqual(a, b) {
-  return formatAddress(a) === formatAddress(b)
-}
 
 /**
  * 要素级条目是否还有更细一级（§1 / §3 的"再点深一级"）。

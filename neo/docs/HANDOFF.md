@@ -10,7 +10,7 @@
 （A/B 2026-12-01，C 2026-12-02，**D / E-1 / E-2 / E-3 2026-12-03**），
 `l0-*` 14/14、`l1-*` 10/10、`l3-backend` 3/3 全齐。
 
-- `l4-hit` 3 个：`index.js`（命中）+ `geometry.js`（私有几何底座）+ `selection.js`（地址/运算/规范化）
+- `l4-hit` 5 个：`index.js`（命中）+ `selection.js`（地址/运算/规范化）+ 3 个私有件（`features.js` 索引/顺序/过滤器、`address.js` 地址编解码、`geometry.js` 几何底座）
 - `l4-tools` 4 个：`index.js`（工具切换）+ `select.js`（选择工具）+ `box-select.js` + `assumed-decorate.js`（**临时**，波次 2 换 `l2-scene/decorate.js`）
 - `l5-commands` 1 个：`common.js`（移动要素 / 移动节点 / 删除）
 - `l5-store` 1 个：`index.js`（project 唯一持有者 + 事务 + 撤销/重做 + 过滤器粘住 + 吸附开关）

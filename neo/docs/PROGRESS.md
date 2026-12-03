@@ -223,7 +223,7 @@
 | 项 | 数字 |
 |---|---|
 | 测试 | 40 files / **704 passed**（E-1 3 files / 59 条；E-2 1 file / 26 条；E-3 5 files / 47 条） |
-| 单文件行数 | `l4-hit` 576/286/550 · `l5-store` 384 · `l4-tools/select` 445 · `l5-commands/common` 274 · `main.js` 323（≤600） |
+| 单文件行数 | `l4-hit` 475/298/521（+ 私有 features 170 / address 115）· `l5-store` 419 · `l4-tools/select` 459 · `l5-commands/common` 293 · `main.js` 334（≤600） |
 | 命中成本（`road-lab` 200 路 / 416 节点） | 要素级 **0.21 ms** · 子级 0.15 ms · 框选全视口 0.16 ms |
 | 命中成本（`007-dense-10k` 1000 路 / 10k 节点） | 要素级 **0.93 ms** · 子级 1.61 ms · 框选 1.19 ms |
 | 事务 | 拖动中 N 次 `dispatch` → 历史 **1 步**；`undo` 一次回到拖动前（同一 `Project` 对象） |

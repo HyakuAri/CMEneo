@@ -30,9 +30,20 @@ import { clipPolyline } from '../l0-geom/polyline.js'
 import { screenToWorld, worldToScreen } from '../l0-geom/view.js'
 import { parseId } from '../l0-model/ids.js'
 import { getNode, nodeCount } from '../l0-model/nodes.js'
-import { ID_PREFIX } from '../l0-model/normalize.js'
 import { sectionOf } from '../l1-profile/section.js'
 import { scaledSectionWidths, scaledWidth } from '../l1-style/width.js'
+import {
+  HIT_KINDS,
+  createFilters,
+  defaultDrawOrder,
+  drawOrderFromScene,
+  indexProject,
+  kindOfId,
+  passesFilters,
+  resolveOrder,
+} from './features.js'
+
+export { HIT_KINDS, createFilters, defaultDrawOrder, drawOrderFromScene, indexProject, kindOfId, passesFilters }
 import {
   POI_BOX,
   TEXT_BOX_PAD,
@@ -64,44 +75,10 @@ export const HIT_RADIUS = Object.freeze({
   ringEdge: 6,
 })
 
-/** 可命中的要素类别（规范 §1 的地址表） */
-export const HIT_KINDS = Object.freeze(['road', 'region', 'rail', 'poi', 'text', 'basemap'])
-
 /** 子级命中类别 → 优先级（§2.1：手柄 → 节点 → 段 → 环边 → 面） */
 const SUB_RANK = Object.freeze({ handle: 0, node: 1, segment: 2, ring: 3, area: 4 })
 
-const ARRAY_BY_KIND = {
-  road: 'roads',
-  region: 'regions',
-  rail: 'rails',
-  poi: 'pois',
-  text: 'texts',
-  basemap: 'basemaps',
-}
-
-const KIND_BY_PREFIX = {
-  [ID_PREFIX.roads]: 'road',
-  [ID_PREFIX.regions]: 'region',
-  [ID_PREFIX.rails]: 'rail',
-  [ID_PREFIX.pois]: 'poi',
-  [ID_PREFIX.texts]: 'text',
-  [ID_PREFIX.basemaps]: 'basemap',
-}
-
-/* ============================================================
- * 要素索引 / 顺序 / 过滤器
- * ============================================================ */
-
-/**
- * 由 id 推要素类别（`road_5` → `road`，`bm_1` → `basemap`）。
- * @param {string} id
- * @returns {string|null}
- */
-export function kindOfId(id) {
-  const parsed = parseId(id)
-  return parsed ? KIND_BY_PREFIX[parsed.prefix] ?? null : null
-}
-
+/** 稳定 id 比较（共享节点组代表：数字小的胜，不按字符串比） */
 function stableIdLess(a, b) {
   const pa = parseId(a)
   const pb = parseId(b)
@@ -109,123 +86,6 @@ function stableIdLess(a, b) {
   const sa = String(a)
   const sb = String(b)
   return sa < sb ? -1 : sa > sb ? 1 : 0
-}
-
-function averageZ(points) {
-  if (!Array.isArray(points)) return 0
-  let sum = 0
-  let n = 0
-  for (let i = 2; i < points.length; i += 7) {
-    sum += num(points[i])
-    n += 1
-  }
-  return n ? sum / n : 0
-}
-
-/**
- * 过滤器状态。二级：`类` + `道路等级子项`（`roadCategories`）。`true` = 可命中，缺省全开。
- * @param {{kinds?:object, roadCategories?:string[]|Set<string>, road?:boolean, region?:boolean}} [overrides]
- */
-export function createFilters(overrides = {}) {
-  const kinds = { road: true, region: true, rail: true, poi: true, text: true, basemap: true }
-  const source = overrides.kinds ?? overrides
-  for (const kind of HIT_KINDS) {
-    if (typeof source[kind] === 'boolean') kinds[kind] = source[kind]
-  }
-  const cats = overrides.roadCategories ?? source.roadCategories ?? null
-  return { kinds, roadCategories: cats ? new Set(cats) : null }
-}
-
-/**
- * @param {object} filters @param {string} kind @param {object} feature
- * @returns {boolean} `false` = 被过滤（对指针透明）
- */
-export function passesFilters(filters, kind, feature) {
-  if (!filters) return true
-  if (filters.kinds && filters.kinds[kind] === false) return false
-  if (kind === 'road' && filters.roadCategories) return filters.roadCategories.has(feature?.category)
-  return true
-}
-
-/**
- * 从 `Scene.items`（已按 z 升序排好）提要素顺序（底 → 顶）。
- * 同一个要素有多个 item（casing / surface / label）时，取**最后**出现的位置。
- * @param {{items?:Array<{key?:string}>}} scene
- * @returns {string[]}
- */
-export function drawOrderFromScene(scene) {
-  const pos = new Map()
-  const items = Array.isArray(scene?.items) ? scene.items : []
-  for (let i = 0; i < items.length; i++) {
-    const id = featureIdFromKey(items[i]?.key)
-    if (id) pos.set(id, i)
-  }
-  return [...pos.entries()].sort((a, b) => a[1] - b[1]).map((entry) => entry[0])
-}
-
-/** DrawItem.key 的合法前缀（第 4.3 节） */
-const KEY_PREFIXES = new Set(['casing', 'surface', 'area', 'label', 'icon', 'image', 'text'])
-
-function featureIdFromKey(key) {
-  if (typeof key !== 'string') return null
-  const parts = key.split(':')
-  if (parts.length < 2 || !KEY_PREFIXES.has(parts[0])) return null
-  // **不能靠 id 形状推类别**：旧存档 / 导入数据的 id 可能是 `road_ring` 这种没有数字后缀的
-  return parts[1] || null
-}
-
-/**
- * 没有 Scene 时的兜底顺序（底 → 顶）：区域 → 铁路/道路（按 level、z、数组序）→ POI/文字/底图。
- * 与 paintClass 分层同向；**权威顺序仍以 `Scene.items` 为准**。
- * @param {object} project
- * @returns {string[]}
- */
-export function defaultDrawOrder(project) {
-  const areas = []
-  const lines = []
-  const tops = []
-  for (const region of Array.isArray(project?.regions) ? project.regions : []) {
-    if (region?.id) areas.push(region.id)
-  }
-  ;(Array.isArray(project?.rails) ? project.rails : []).forEach((rail, i) => {
-    if (rail?.id) lines.push({ id: rail.id, level: 0, z: num(rail.z), seq: i })
-  })
-  ;(Array.isArray(project?.roads) ? project.roads : []).forEach((road, i) => {
-    if (road?.id) lines.push({ id: road.id, level: num(road.level), z: averageZ(road.points), seq: i })
-  })
-  lines.sort((a, b) => a.level - b.level || a.z - b.z || a.seq - b.seq)
-  for (const array of ['pois', 'texts', 'basemaps']) {
-    for (const feature of Array.isArray(project?.[array]) ? project[array] : []) {
-      if (feature?.id) tops.push(feature.id)
-    }
-  }
-  return [...areas, ...lines.map((line) => line.id), ...tops]
-}
-
-/**
- * 建 id → {kind, feature} 索引（一次命中只建一次，可复用）。
- * @param {object} project
- * @returns {Map<string, {kind:string, feature:object}>}
- */
-export function indexProject(project) {
-  const index = new Map()
-  for (const kind of HIT_KINDS) {
-    const list = project?.[ARRAY_BY_KIND[kind]]
-    if (!Array.isArray(list)) continue
-    for (const feature of list) {
-      if (!feature || typeof feature.id !== 'string' || !feature.id) continue
-      if (!index.has(feature.id)) index.set(feature.id, { kind, feature })
-    }
-  }
-  return index
-}
-
-function resolveOrder(project, options) {
-  if (Array.isArray(options.order) && options.order.length) {
-    return options.order.filter((id) => typeof id === 'string' && id.length > 0)
-  }
-  if (options.scene) return drawOrderFromScene(options.scene)
-  return defaultDrawOrder(project)
 }
 
 /* ============================================================
