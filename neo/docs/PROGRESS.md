@@ -2,9 +2,10 @@
 
 > **怎么看**：一个「波次」= 交接文档第 8 章的一个阶段；每行末尾的 `l` = 这件事落在哪个层（代码目录）。
 > 勾选状态只有三种：`- [x]` 完成（写完成日期）/ `- [ ]` 未开始 / `- [~]` 进行中。
-> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6 完成（2026-12-01，`l0-*` 合计 14/14 全齐）；
-> C 线 3/10 完成（2026-12-02：决策 D12 落地 —— 车道模型 / 绘制规格 / D4 宽度）；D / E 线未开始。**
-> 报告：[A 线](changes/2026-12-01-波次1-A线.md) · [A 线收尾](changes/2026-12-01-波次1-A线-收尾.md) · [B 线](changes/2026-12-01-波次1-B线.md)
+> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2 完成**
+> （A/B 2026-12-01；C 2026-12-02：D12 车道模型 + D13 路名规则；D 2026-12-03：SVG + 位图金字塔，D14/D15 路口决策已记、未实现）。
+> **下一步 E 线（`l4-hit` → `l6-ui`），D7：不提前；E 之后波次 2 只做合流。**
+> 报告：[A 线](changes/2026-12-01-波次1-A线.md) · [A 线收尾](changes/2026-12-01-波次1-A线-收尾.md) · [B 线](changes/2026-12-01-波次1-B线.md) · [C 线](changes/2026-12-02-C线-标注与派生.md) · [D 线](changes/2026-12-03-D线-后端.md)
 
 图例：`l0` 地基（几何/数据/空间/历史）· `l1` 派生（LOD/断面/端帽/宽度/标注）· `l2` 场景 · `l3` 画布后端 · `l4` 工具与命中 · `l5` 命令与状态 · `l6` 界面
 
@@ -62,7 +63,7 @@
 
 ---
 
-## 波次 1 · 五条线并行 — 进行中（A 线 6/6、B 线 6/6、C 线 3/10；D–E 未开始）
+## 波次 1 · 五条线并行 — 进行中（A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2；E 未开始）
 
 > **口径以本文件为准**（用户 2026-12-01 明确：`HANDOFF.md` 可能有错）。A 线 = 下面 6 项，已全部完成。
 
@@ -140,33 +141,62 @@
 > **⚠ 2026-12-02 口径变更（决策 D12）**：C 线前两项从「`profile` 断面 / band 展开」改成
 > 「`lanes` 车道参数 / 两条车行道的绘制规格」。D2 的 band 模型作废。
 
-- [ ] `l1-lod/levels.js` LOD 分级（pxPerNode 判据 + ±20% 滞回，坑 1） · l1-lod
-- [ ] `l1-lod/pick.js` 选级 · l1-lod
+- [x] `l1-lod/levels.js` LOD 分级（pxPerNode 判据 + ±20% 滞回，坑 1；86 行） · **l1-lod** · 2026-12-02
+- [x] `l1-lod/pick.js` 选级（跨帧滞回 + 路长缓存 + 场景级 = 多数路；112 行） · **l1-lod** · 2026-12-02
 - [x] `l1-profile/lanes.js` **车道参数解析**（`lanes` 校验 / 逐分量钳制 / 告警码 / `suggestLanes` / `classifyTransition`，107 行） · **l1-profile** · 2026-12-02
 - [x] `l1-profile/section.js` **绘制规格**（`expandSection` / `sectionOf` / `attachOffset` / `sectionSteps` 变宽分段 / `shiftPath`，219 行） · **l1-profile** · 2026-12-02
-- [ ] `l1-derive/caps.js` 端帽压制（坑 7） · l1-derive
-- [ ] `l1-derive/overlap.js` 重叠区求交（坑 9） · l1-derive
-- [ ] `l1-style/resolve.js` 样式解析（styleRanges / 选中态） · l1-style
+- [x] `l1-derive/caps.js` 端帽压制（坑 7：共享节点 → butt、断头 → round；132 行） · **l1-derive** · 2026-12-02
+- [x] `l1-derive/overlap.js` 重叠区求交（坑 9：上层 casing ∩ 下层路面，`strokePath` + polygon-clipping；167 行） · **l1-derive** · 2026-12-02
+- [x] `l1-style/resolve.js` 样式解析（styleRanges 后者优先 / lanes 部分覆盖 / selected 透传；167 行） · **l1-style** · 2026-12-02
 - [x] `l1-style/width.js` **宽度与 edge 钳制**（决策 D4：`w × (缩放/0.2)^0.5` 钳 0.6–64 px；`scaledSectionWidths` **逐分量**折算，137 行） · **l1-style** · 2026-12-02
-- [ ] `l1-layout/text.js` 文字测量与碰撞 · l1-layout
-- [ ] `l1-layout/road-label.js` 路名（textPath 22.5°，整条弧长中点） · l1-layout
+- [x] `l1-layout/text.js` 文字测量与碰撞（可注入测器 / 逐字步进 / 沿路足迹 + SAT；296 行） · **l1-layout** · 2026-12-02
+- [x] `l1-layout/road-label.js` 路名（D13：沿可见段重采样 + 重复 / 中点兜底 / `labelRoadId`；396 行） · **l1-layout** · 2026-12-02
 
-**C 线前 3 项验收数字（2026-12-02）**
+**C 线验收数字（2026-12-02，10/10）**
 
 | 指标 | 实测 | 门槛 |
 |---|---|---|
-| 单元测试 | **414 passed / 23 files**（原 328 + 新增 86） | 全绿 |
-| 新增测试 | lanes 25 / section 29 / width 20 / polyline-offset 11（另 4 条并进 catalog、road-lab） | 每文件独立可跑 |
-| 单文件行数 | lanes 148 / section 268 / width 135 / polyline 398（+offsetPolyline） | ≤600 |
-| road-lab 断言 | 34 → **37 条：PASS 32 / FAIL 0 / PENDING 5**（A casing、E 车道由真实实现接管） | 0 FAIL |
-| 极端用例 | `sep=1e6` → 夹到 `cwL+cwR`；`width=1e-9` → 0.6 px；`width=1e9` → 64 px；`divided+count=1` → 强制 2 | 不崩、不 NaN、不撕裂 |
+| 单元测试 | **510 passed / 30 files**（原 414 + 新增 96） | 全绿 |
+| 新增测试 | text 19 / road-label 18 / caps 11 / overlap 9 / levels 13 / pick 10 / resolve 15（+ canvas textPath 1） | 每文件独立可跑 |
+| 单文件行数 | text 296 / road-label 396 / caps 132 / overlap 183 / levels 86 / pick 112 / resolve 167 / text-path 138 / canvas 495 | ≤600 |
+| road-lab 断言 | **35 PASS / 0 FAIL / 2 PENDING**（D 端帽、F 跨层求交由真实实现接管；剩 B simplify、H 合并命令） | 0 FAIL |
+| 长路标签（D13） | 40 km @20%：3 个标签；整条路中点 20 km = 4000 px，在屏幕外仍每屏有名字 | 不依赖可见中点 |
+| 跨层重叠（坑 9） | 桥∩地面 **3.20e-3 km²**、地面∩隧道 **3.60e-3 km²**（@20%，与解析值 0.08×0.04 / 0.06×0.06 一致） | 面积对得上 |
+| 出图 | `docs/changes/images/d13-label-proof.png`（长路重复 / 40 km 远端 / 左向+折角+短路 / S 弯逐字） | 肉眼可验 |
 
-### D 后端线 · `l3-backend`
+**C 线复查（2026-12-02）**
 
-- [ ] `svg.js` 线描 SVG 导出（路径串生成、按图层分组，见 B4） · l3-backend
-- [ ] `bitmap.js` 位图金字塔（L4 预渲染 2048²） · l3-backend
+- [x] `l1-derive/overlap.js` 粗筛余量从固定 0.05 km 改成**按各自半宽**（低缩放平行路漏判；新增 1 条测试） · l1-derive · 2026-12-02
+- [x] `l1-layout/road-label.js` 补闭合环测试（1×1 km 环 @100%：多标签、key 不重复、几何不出环） · l1-layout · 2026-12-02
 
-### E 交互线 · `l4-*` / `l5-*` / `l6-ui`（**决策 D7：不提前，按原顺序**）
+**C 线追加（D14 / D15，复查后记下，未实现）**
+
+- [ ] `l1-derive/junction.js` 路口面（同 level 共享节点 / 四档取色 / 4 段层序；见 D15） · l1-derive
+- [ ] 端帽按端拆 item（共享节点 butt、自由端 round；见 D15） · l2-scene/build（波次 2）
+- [ ] 交叉不插点、连接插点 + provenance + heal（见 D14） · l5-commands（E 线）
+
+### D 后端线 · `l3-backend` ✅ 2/2
+
+- [x] `svg.js` 线描 SVG 导出（`sceneToSvg` / `createSvgBackend`；路径串生成、分组、evenodd 洞；文字 `<textPath>` 按 D16；导出范围 = 当前视口，见 D17） · **l3-backend** · 2026-12-03
+- [x] `bitmap.js` 位图金字塔（`pyramidViews` / `createBitmapPyramid` / `pickLevel` / `blitLevel` / `drawPyramid`；L4 预渲染 2048²，D17 选级"只缩小不放大"） · **l3-backend** · 2026-12-03
+
+**D 线验收数字（2026-12-03，2/2）**
+
+| 指标 | 实测 | 门槛 |
+|---|---|---|
+| 单元测试 | **572 passed / 32 files**（原 510 + 新增 svg 39 / bitmap 23） | 全绿 |
+| 单文件行数 | svg 538 / bitmap 267 | ≤600 |
+| **几何项像素 diff**（同一 Scene，Canvas vs SVG） | 差异 137 / 154,000（0.089%），**超阈值(Δ>8) 0**，最大通道差 6（抗锯齿） | 超阈值 0 |
+| 含文字整体 diff | 3,220 / 154,000（2.09%），全在字形边缘 | D16 允许 |
+| SVG 产出 | 7 组 / 13 路径 / 3 段 textPath（11 字）/ **3.9 kB** / 2.1 ms | — |
+| 位图金字塔 | 5 档 2048→128（2.79 M px ≈ 11 MB）；建塔 **103 ms**（build 35 + render 68） | — |
+| 每帧主线程 | 矢量直绘 **12.63 ms**（4,162 item）vs 贴图 **0.010 ms** ≈ **1,260×** | — |
+| road-lab / build | 35 PASS · 0 FAIL · 2 PENDING / 19 modules 39.45 kB、无警告（D 线未被 import，体积不变） | 0 FAIL |
+
+出图：`tools/svg-proof.html` → `docs/changes/images/d-svg-proof.png`（两后端并排 + 像素 diff + 2× 放大 + 源码）；
+`tools/bitmap-proof.html` → `docs/changes/images/d-bitmap-proof.png`（五档原始像素 + 选级表 + 跨缩放扫掠 + 每帧成本）。
+
+### E 交互线 · `l4-*` / `l5-*` / `l6-ui`（**决策 D7：不提前，按原顺序；下一个对话从这里开始**）
 
 - [ ] `l4-hit/index.js` 命中（手柄 > 线 > 节点 > 孤立节点；面/洞；6 px） · l4-hit
 - [ ] `l4-tools/index.js` 工具注册与切换（单事件，各工具自清） · l4-tools
@@ -193,6 +223,9 @@
 ---
 
 ## 波次 2 · 合流 — 未开始
+
+> **只接线，不实现 D/E**（2026-12-03 用户确认）：D 线（svg/bitmap）与 E 线（命中/工具/命令/store/UI）
+> 是独立模块，先各自做完并用手搭 Scene 测；波次 2 负责 `build/cull/sort/decorate` 与把 A/B/C/D/E 接起来。
 
 - [ ] `l2-scene/build.js` 实装（先裁后建，坑 2） · l2-scene
 - [ ] `l2-scene/cull.js` 视口裁剪（1.7× 预渲染窗口） · l2-scene
@@ -237,13 +270,13 @@
 | `l0-model` | schema / nodes / ids / catalog | 全部 4 个（schema + normalize / elements 拆分件、nodes、ids、catalog） | **4/4** |
 | `l0-spatial` | bvh / grid | `index.js`（rbush 包装）+ `grid.js`（均匀网格） | **2/2** |
 | `l0-history` | snapshot | `snapshot.js` | **1/1** |
-| `l1-lod` | levels / pick | — | 0/2 |
+| `l1-lod` | levels / pick | `levels.js` + `pick.js` | **2/2** |
 | `l1-profile` | lanes / section | `lanes.js` + `section.js` | **2/2** |
-| `l1-derive` | caps / overlap | — | 0/2 |
-| `l1-style` | resolve / width | `width.js` | 1/2 |
-| `l1-layout` | text / road-label | — | 0/2 |
+| `l1-derive` | caps / overlap | `caps.js` + `overlap.js` | **2/2** |
+| `l1-style` | resolve / width | `resolve.js` + `width.js` | **2/2** |
+| `l1-layout` | text / road-label | `text.js` + `road-label.js` | **2/2** |
 | `l2-scene` | types / build / sort / cull / decorate | `types.js`（+ 临时 `fake-build.js`） | 1/5 |
-| `l3-backend` | canvas / svg / bitmap | `canvas.js` | 1/3 |
+| `l3-backend` | canvas / svg / bitmap | `canvas.js` + `text-path.js`（D13 的逐字，拆分件）+ `svg.js` + `bitmap.js` | **3/3 + 1** |
 | `l4-hit` | index | — | 0/1 |
 | `l4-tools` | index + 9 个工具 | — | 0/10 |
 | `l5-commands` | index + road / region / rail / common | — | 0/5 |
@@ -256,12 +289,24 @@
 
 # 已知缺口（不是 bug）
 
-- `l2-scene/fake-build.js` 是临时件：不裁剪、不选 LOD、不展开断面、不做端帽压制与重叠求交（波次 2 删除）
+- `l2-scene/fake-build.js` 是临时件：不裁剪、不选 LOD、不展开断面、不做端帽压制与重叠求交、不算路名（波次 2 删除）
+- **D 线的 2 个模块还没有被任何模块 import**（`svg.js` / `bitmap.js`）：`main.js` 与未来的 `build` 都还没接线，
+  所以 `vite build` 体积不变（19 modules / 39.45 kB）。接线放波次 2，导出对话框放波次 3。
+- **SVG 不内嵌位图**（D17 · 17.3）：`SceneImage` 没有自然像素尺寸，`<image>` 必填 `width/height`；
+  现在 `kind='image'` 计数 + 告警（`imagePending`）。要补得给 `SceneImage` 加字段（契约改动，波次 3）。
+- **位图金字塔只做整图、没有分块（tiles）**：2048² 够 L4 总览；要"总览 + 局部更高分辨率"再按 tile 切。
+  重建策略（500 ms 防抖 / 脏区）与 **L4 / 200 万节点验收**排波次 2 / 4（必须用真 build 的 LOD，不能拿 fake-build 当基准）。
+- **C 线的 10 个模块还没有被建场景 import**：`caps` / `overlap` / `resolve` / `levels` / `pick` / `text` / `road-label`
+  要等波次 2 的 `l2-scene/build` 接线（`tools/label-proof.html` 是目前唯一的端到端出图，它手工合并了道路项与标签项）
 - `l0-geom` 的 6 个文件（bezier / polyline / simplify / view / polygon / offset）与 B 线的 6 个文件**还没有任何模块 import**：
   `l1-*` / `l2-scene` / `l4-hit` / `l5-*` 要等波次 2 接线（弧长要按 revision 缓存；`offset.js` 带 clipper-lib，
-  接线时用动态 import 控体积）
+  接线时用动态 import 控体积 —— `overlap.js` 的静态 import 会在被 build 引入时把 clipper 带进主包）
 - `l0-geom/view.js` 与 `main.js` 里 30 行的临时 `fitView` 暂时并存（波次 2 把 `main.js` 换成 view.js 后删掉临时件）
-- 5 条 road-lab 断言 PENDING：等 `l0-geom/simplify`（**实现已就绪，但断言接线留到波次 2**）、`l1-derive/caps`、`l1-derive/overlap`、`l5-commands`
-  （2026-12-02：A 区 casing 宽、E 区车道组合已由 `l1-style/width` + `l1-profile/section` 的真实实现接管，从 PENDING 转 PASS）
+- 2 条 road-lab 断言 PENDING：B 区 `l0-geom/simplify`（**实现已就绪，但断言接线留到波次 2**）、H 区合并命令（`l5-commands`）
+  （2026-12-02：A 区 casing 宽、D 区端帽、E 区车道组合、F 区跨层求交、G 区匝道端帽已由真实实现接管，全部转 PASS）
 - `road-lab-zones.mjs` 的 `profileTotalWidth()` **已删除**（D12：总宽由 `count × width + separator` 派生，`section.js` 是唯一算法）
-- 仓库里 `neo/` 尚未 git 提交
+- **复查（2026-12-02）确认的两个规模缺口 + 一条已解决**：
+  - `overlap` 只按整条路的 `level`，没按 `spans` 的段级 level（D5）；build 接线时按 span 切
+  - `caps` 的节点索引是全量 Map（2M 节点 = 200 万键）；build 应只对可见路建索引
+  - ~~`overlap` 引同层兄弟与「只 import 同目录」冲突~~ → 2026-12-03 规则已改：**同线子模块可互引，不许引上层**
+- 本次改动**尚未 git 提交**（`git status` 里是 M / ??；提交时别漏 `docs/changes/images/*.png` 与 `tools/*.html`）
