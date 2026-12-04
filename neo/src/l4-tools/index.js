@@ -62,6 +62,10 @@ export function createToolManager() {
     active() {
       return get(activeId)
     },
+    /** 已注册的工具 id（A1 验收：只有 select / pen） */
+    list() {
+      return [...tools.keys()]
+    },
     pointerDown: (event) => forward('pointerDown', event),
     pointerMove: (event) => forward('pointerMove', event),
     pointerUp: (event) => forward('pointerUp', event),

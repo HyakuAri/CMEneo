@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createView } from '../../src/l0-geom/view.js'
 import { applyBoxSelect, boxRectOf } from '../../src/l4-tools/box-select.js'
-import { featureEntry } from '../../src/l4-hit/selection.js'
+import { featureEntry, segmentEntry } from '../../src/l4-hit/selection.js'
 
 function n(x, y) {
   return [x, y, 0, x, y, x, y]
@@ -45,10 +45,10 @@ describe('boxRectOf：两点 → 归一化矩形', () => {
   })
 })
 
-describe('applyBoxSelect：几何 + 集合运算', () => {
+describe('applyBoxSelect：几何 + 集合运算（2026-12-04：框选产出点 / 段）', () => {
   const project = makeProject()
 
-  it('Ctrl = 替换（框住谁就是谁，粒度回 feature）', () => {
+  it('Ctrl = 替换：框住哪一段就选哪一段（粒度留在 sub）', () => {
     const result = applyBoxSelect({
       project,
       view: VIEW,
@@ -57,36 +57,36 @@ describe('applyBoxSelect：几何 + 集合运算', () => {
       modifiers: { ctrl: true },
     })
     expect(result.rejected).toBe(false)
-    expect(result.selection.level).toBe('feature')
-    expect(result.selection.entries).toEqual([featureEntry('road', 'road_1')])
+    expect(result.selection.level).toBe('sub')
+    expect(result.selection.entries).toEqual([segmentEntry('road', 'road_1', 0)])
     expect(result.count).toBe(1)
   })
 
-  it('Ctrl+Shift = 并；Ctrl+Alt = 差；Ctrl+Shift+Alt = 交', () => {
+  it('Ctrl+Shift = 并；Ctrl+Alt = 差；Ctrl+Shift+Alt = 交（在段上做集合运算）', () => {
     const rect2 = { minX: 50, minY: 180, maxX: 250, maxY: 220 }
     const add = applyBoxSelect({
       project,
       view: VIEW,
       rect: rect2,
-      selection: selectionOf(featureEntry('road', 'road_1')),
+      selection: selectionOf(segmentEntry('road', 'road_1', 0)),
       modifiers: { ctrl: true, shift: true },
     })
-    expect(add.selection.entries.map((e) => e.id)).toEqual(['road_1', 'road_2'])
+    expect(add.selection.entries).toEqual([segmentEntry('road', 'road_1', 0), segmentEntry('road', 'road_2', 0)])
 
     const subtract = applyBoxSelect({
       project,
       view: VIEW,
       rect: rect2,
-      selection: selectionOf(featureEntry('road', 'road_1'), featureEntry('road', 'road_2')),
+      selection: selectionOf(segmentEntry('road', 'road_1', 0), segmentEntry('road', 'road_2', 0)),
       modifiers: { ctrl: true, alt: true },
     })
-    expect(subtract.selection.entries.map((e) => e.id)).toEqual(['road_1'])
+    expect(subtract.selection.entries).toEqual([segmentEntry('road', 'road_1', 0)])
 
     const intersect = applyBoxSelect({
       project,
       view: VIEW,
       rect: rect2,
-      selection: selectionOf(featureEntry('road', 'road_1')),
+      selection: selectionOf(segmentEntry('road', 'road_1', 0)),
       modifiers: { ctrl: true, shift: true, alt: true },
     })
     expect(intersect.selection.entries).toEqual([])
@@ -104,6 +104,6 @@ describe('applyBoxSelect：几何 + 集合运算', () => {
     expect(result.rejected).toBe(true)
     expect(result.reason).toBe('limit')
     expect(result.selection.entries).toEqual([featureEntry('road', 'road_1')])
-    expect(result.count).toBe(2)
+    expect(result.count).toBe(6) // 2 条路 ×（2 个点 + 1 段）
   })
 })

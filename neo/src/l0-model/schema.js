@@ -15,6 +15,7 @@
  * | v3 | neo 断面版：v2 + `profile` + `spans`（**已废弃**，`profile` 由 D12 删除）|
  * | v4 | neo 车道版：`lanes{count,divided,separator}` + `attach`（决策 D12）    |
  * | v5 | neo 路口版：v4 + `junctions[]` 连接 provenance（决策 D14 / D20）      |
+ * | v6 | neo 插入点版：v5 + `pins[]` 实体化插入点 provenance（决策 D22）      |
  *
  * ── 迁移原则 ────────────────────────────────────────────────────
  * 1. **不丢数据**：认不出的字段原样留着，只补不删。唯一例外是无法渲染且无语义的空文字注记
@@ -43,6 +44,7 @@ import {
 import {
   migrateBasemap,
   migrateJunction,
+  migratePin,
   migratePoi,
   migratePoiIcons,
   migrateRail,
@@ -55,8 +57,8 @@ import {
 
 export { REGION_TYPES }
 
-/** 当前存档版本（v5 = 路口版，D14 / D20） */
-export const PROJECT_VERSION = 5
+/** 当前存档版本（v6 = 实体化插入点版，D22；v5 = 路口版，D14 / D20） */
+export const PROJECT_VERSION = 6
 
 /** 顶层数组以外的必补字段（顺序即迁移顺序） */
 const ID_ARRAYS = ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'junctions']
@@ -80,6 +82,7 @@ export function createEmptyProject(meta = {}) {
     basemaps: [],
     poiIcons: [],
     junctions: [],
+    pins: [],
     meta: { name: meta.name ?? '未命名地图', created: 0, modified: 0 },
   }
 }
@@ -155,6 +158,7 @@ export function migrate(raw) {
   for (const bm of project.basemaps) migrateBasemap(bm, stats)
   project.texts = project.texts.filter((t) => migrateText(t, stats))
   project.junctions = project.junctions.filter((j) => migrateJunction(j, stats))
+  project.pins = project.pins.filter((p) => migratePin(p, project, stats))
 
   // ④ id 去重（第 10 章坑 15：id 计数器不许清零；碰号即按最大编号续号）
   for (const key of ID_ARRAYS) ensureIds(project[key], ID_PREFIX[key], seenIds, stats)
@@ -178,7 +182,7 @@ export function migrate(raw) {
  * @param {any} project
  * @returns {{
  *   version:number, roads:number, regions:number, rails:number, pois:number, texts:number,
- *   junctions:number, styles:number, basemaps:number, poiIcons:number, nodes:number, hidden:number, locked:number,
+ *   junctions:number, pins:number, styles:number, basemaps:number, poiIcons:number, nodes:number, hidden:number, locked:number,
  *   closed:number, dividedRoads:number, separatorRoads:number, laneTotal:number, attachedEnds:number,
  *   spans:number, styleRanges:number, regionPieces:number,
  *   regionHoles:number, degenerate:number
@@ -257,6 +261,7 @@ export function projectStats(project) {
     pois: pois.length,
     texts: texts.length,
     junctions: Array.isArray(project?.junctions) ? project.junctions.length : 0,
+    pins: Array.isArray(project?.pins) ? project.pins.length : 0,
     styles: Array.isArray(project?.styles) ? project.styles.length : 0,
     basemaps: Array.isArray(project?.basemaps) ? project.basemaps.length : 0,
     poiIcons: Array.isArray(project?.poiIcons) ? project.poiIcons.length : 0,

@@ -9,6 +9,7 @@
 
 import { getNode, insertNodeAtT, nodeCount, removeNode } from '../l0-model/nodes.js'
 import { dropRoadFromJunctions, removeJunctionNode, shiftJunctionNodes } from './junction.js'
+import { dropRoadFromPins, removePinNode, shiftPinNodes } from './pins.js'
 import { remapRanges } from './ranges.js'
 
 function findRoad(project, roadId) {
@@ -22,18 +23,20 @@ function replaceRoad(project, road) {
 function removeRoad(project, roadId) {
   const roads = (project.roads ?? []).filter((road) => road.id !== roadId)
   if (roads.length === (project.roads?.length ?? 0)) return project
-  return dropRoadFromJunctions({ ...project, roads }, roadId)
+  const out = dropRoadFromJunctions({ ...project, roads }, roadId)
+  return dropRoadFromPins(out, roadId)
 }
 
 /**
  * 在某条路的第 `segment` 段参数 `t` 处插点（保形；spans / styleRanges / junctions 跟随）。
  * @param {object} project @param {string} roadId @param {number} segment @param {number} t
+ * @param {{preciseHandles?:boolean}} [options]
  * @returns {{project:object, index:number}}
  */
-export function insertPointOnRoad(project, roadId, segment, t) {
+export function insertPointOnRoad(project, roadId, segment, t, options = {}) {
   const road = findRoad(project, roadId)
   if (!road) return { project, index: -1 }
-  const insert = insertNodeAtT(road.points, road.spans, segment, t, { closed: !!road.closed })
+  const insert = insertNodeAtT(road.points, road.spans, segment, t, { closed: !!road.closed, preciseHandles: options.preciseHandles })
   if (!insert) return { project, index: -1 }
   const next = {
     ...road,
@@ -43,6 +46,7 @@ export function insertPointOnRoad(project, roadId, segment, t) {
   }
   let out = replaceRoad(project, next)
   out = shiftJunctionNodes(out, road.id, insert.index)
+  out = shiftPinNodes(out, road.id, insert.index)
   return { project: out, index: insert.index }
 }
 
@@ -67,6 +71,7 @@ export function deleteNodeAt(project, roadId, index) {
   }
   let out = replaceRoad(project, next)
   out = removeJunctionNode(out, roadId, index)
+  out = removePinNode(out, roadId, index)
   return out
 }
 
@@ -80,14 +85,18 @@ export function setNodeHandles(project, roadId, index, handles) {
   if (!road || !Number.isInteger(index) || index < 0 || index >= nodeCount(road.points)) return project
   const points = road.points.slice()
   const k = index * 7
+  let changed = false
   const set = (offset, value) => {
-    if (Number.isFinite(value)) points[k + offset] = value
+    if (!Number.isFinite(value) || points[k + offset] === value) return
+    points[k + offset] = value
+    changed = true
   }
   set(3, handles?.ix)
   set(4, handles?.iy)
   set(5, handles?.ox)
   set(6, handles?.oy)
-  return replaceRoad(project, { ...road, points })
+  // 没变就返回原对象（不落历史步；`C` 的幂等与"端点按 S"都靠这条）
+  return changed ? replaceRoad(project, { ...road, points }) : project
 }
 
 /**
@@ -107,7 +116,27 @@ export function setNodeType(project, roadId, index, type) {
   const nextIndex = index < n - 1 ? index + 1 : closed ? 0 : -1
 
   if (type !== 'smooth') {
+    // A5：对角点**幂等** —— 两侧把手都已经是自身时返回原 project（无变化、无历史步）
+    const alreadyCorner =
+      Math.abs(node.ix - node.x) < 1e-9 &&
+      Math.abs(node.iy - node.y) < 1e-9 &&
+      Math.abs(node.ox - node.x) < 1e-9 &&
+      Math.abs(node.oy - node.y) < 1e-9
+    if (alreadyCorner) return project
     return setNodeHandles(project, roadId, index, { ix: node.x, iy: node.y, ox: node.x, oy: node.y })
+  }
+
+  // A5（2026-12-04 验收）：**已经是平滑点就别重造**。
+  // 误触 `S` 不该把用户调过的把手方向/长度冲回"邻居弦向 ÷3"的默认值。
+  // 平滑的几何定义就是两侧把手与点共线且反向（cross≈0 且 dot<0）；满足即无操作。
+  const vin = { x: node.ix - node.x, y: node.iy - node.y }
+  const vout = { x: node.ox - node.x, y: node.oy - node.y }
+  const lin = Math.hypot(vin.x, vin.y)
+  const lout = Math.hypot(vout.x, vout.y)
+  if (lin > 1e-9 && lout > 1e-9) {
+    const cross = (vin.x * vout.y - vin.y * vout.x) / (lin * lout)
+    const dot = (vin.x * vout.x + vin.y * vout.y) / (lin * lout)
+    if (Math.abs(cross) < 1e-6 && dot < -1e-6) return project
   }
 
   const prev = prevIndex >= 0 ? getNode(road.points, prevIndex) : null

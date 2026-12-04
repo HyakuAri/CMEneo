@@ -4,14 +4,16 @@
  * 纯状态机、零 DOM：主线程把 PointerEvent 归一化成 `{x, y, modifiers, button}` 再喂进来。
  * 落库只发**一条命令**（`commitDraft`，一个事务）：建路 + 在目标路上插共享节点 + 记 junction。
  *
- * ── 草稿栈（§10.3）──────────────────────────────────────────────
- * 左键 push；右键 / Backspace pop；Esc 全丢；Enter 提交。**不支持删中间点**（改中间点 =
- * 提交后用节点编辑工具）。
+ * ── E-4.1 改的五件事（C1–C7）───────────────────────────────────
+ * C1 点击 = 角点；**按下拖动 ≥4px = 拉出对称手柄**（松手才写进草稿）。
+ * C2 切线看上一段的 `in` 把手（`normalize(P_n − in_n)`），不看两个节点的弦。
+ * C3 接弧**接管已有末点的 `out`**，不丢弧起点节点（不再 `slice(7)` 写不出把手）。
+ * C4 360° 闭合：首点 `in` = 弧末 `in`、`out` = 弧起 `out`，不追加重复节点。
+ * C5 续绘中画 360° → **新建一条独立 closed 路** + 起点与原路端点写 junction（原路不动）。
+ * C6 吸回起点后**锁定草稿**：只接受 Enter / Backspace / Esc。
  *
- * ── 圆模式（§9）──────────────────────────────────────────────────
- * 按住 `R`：切线 = 上一段方向；`R = |鼠标到切线的垂直高度|`；圆心在鼠标那一侧；
- * 按下左键锁定 R/圆心，之后只改扫角；`Ctrl` 按 15° 取整；`≥355° → 360°` 自动闭合；
- * `R < 当前路屏幕总宽/2` 判定无效（不落点）。
+ * ── 草稿栈（§10.3）──────────────────────────────────────────────
+ * 左键 push；右键 / Backspace pop；Esc 全丢；Enter 提交。**不支持删中间点**。
  *
  * ── 记录（D14 / D20）────────────────────────────────────────────
  * 每个草稿点带一个 snap：`node`（直接共享）/`segment`（提交时在目标路上插点，保形）；
@@ -19,36 +21,38 @@
  */
 
 import { arcToBezier } from '../l0-geom/arc.js'
-import { closestPoint } from '../l0-geom/bezier.js'
 import { screenToWorld } from '../l0-geom/view.js'
-import { makeNode, nodeCount, reverseNodes } from '../l0-model/nodes.js'
+import { getNode, makeNode, nodeCount } from '../l0-model/nodes.js'
 import { DEFAULT_ROAD_CATEGORY, defaultLanes, defaultStyle } from '../l0-model/catalog.js'
 import { sectionOf } from '../l1-profile/section.js'
 import { scaledSectionWidths } from '../l1-style/width.js'
 import { draftDecorations } from './assumed-decorate.js'
-import { hitTest } from '../l4-hit/index.js'
+import { ANGLE_STEP, TAU, computeCircle, updateLockedSweep } from './pen-arc.js'
+import {
+  buildCommitPayload,
+  emptyDraft,
+  popPoint as popDraftPoint,
+  pushPoint as pushDraftPoint,
+  ringPayload,
+  startContinueDraft,
+} from './pen-draft.js'
+import { findSnapTarget, isEndpoint } from './snap.js'
+import { addressOf, record } from '../debug-log.js'
 
-const TAU = Math.PI * 2
-const CLOSE_DEG = (355 * Math.PI) / 180
-const ANGLE_STEP = Math.PI / 12
 const DEFAULT_SNAP = 12
+/** 4 px 分界（与选择工具同一口径，§0.2） */
+const DRAG_THRESHOLD = 4
 
 function modifiersOf(input) {
   const m = input?.modifiers ?? {}
   return { shift: !!m.shift, alt: !!m.alt, ctrl: !!m.ctrl }
 }
 
-function normalizeAngle(v) {
-  const d = v % TAU
-  return d < 0 ? d + TAU : d
-}
-
-function roundTo(step, value) {
-  return Math.round(value / step) * step
-}
-
-function samePoint(a, b) {
-  return Math.abs(a.x - b.x) <= 1e-6 && Math.abs(a.y - b.y) <= 1e-6
+function lockAngle(v) {
+  const len = Math.hypot(v.x, v.y)
+  if (!(len > 1e-9)) return { x: 0, y: 0 }
+  const angle = Math.round(Math.atan2(v.y, v.x) / ANGLE_STEP) * ANGLE_STEP
+  return { x: Math.cos(angle) * len, y: Math.sin(angle) * len }
 }
 
 /**
@@ -68,14 +72,24 @@ export function createPenTool(options) {
   const style = defaultStyle(DEFAULT_ROAD_CATEGORY)
   const lanes = defaultLanes(DEFAULT_ROAD_CATEGORY)
 
-  /** @type {{points:number[], snaps:Array, roadId:string|null, mode:'new'|'continue', mergeTarget:string|null}|null} */
+  /** @type {{points:number[], snaps:Array, roadId:string|null, mode:'new'|'continue',
+   *  closed:boolean, locked:boolean, mergeTarget:string|null, baseCount:number,
+   *  anchor:{road:string,node:number}|null, source:object|null, reversed:boolean,
+   *  sourceNodeCount:number}|null} */
   let draft = null
   let circleMode = false
-  /** 圆模式预览 / 锁定：{center, radius, startAngle, sweep, sign, valid, locked} */
+  /** B-4 诊断：按住 Ctrl 时把 24 条 15° 射线画出来（见 overlay） */
+  let ctrlHeld = false
+  /** B-2：`Tab` 是**按住**临时关吸附（不是切换） */
+  let tabHeld = false
+  let snapBeforeTab = true
+  /** 圆模式预览 / 锁定 */
   let arc = null
   let cursor = null
   let snap = null
-  let hint = '单击放点 · Enter 提交 · 右键退一步 · 按住 R 画弧'
+  /** C1：左键按下但还没抬（点击 vs 拉动） */
+  let pending = null
+  let hint = '单击放点 · 拖动拉手柄 · Enter 提交 · 右键退一步 · 按住 R 画弧'
 
   function state() {
     return ctx.getState()
@@ -89,31 +103,16 @@ export function createPenTool(options) {
   function worldOf(screen) {
     return screenToWorld(view(), screen.x, screen.y)
   }
-  function screenOfWorld(p) {
-    const v = view()
-    return { x: (p.x - v.baseX) * v.scale + v.offsetX, y: (p.y - v.baseY) * v.scale + v.offsetY }
-  }
   function roadAt(project, id) {
     return (project.roads ?? []).find((road) => road?.id === id) ?? null
   }
-  function lastPoint() {
-    if (!draft || !draft.points.length) return null
-    const b = (nodeCount(draft.points) - 1) * 7
-    return { x: draft.points[b], y: draft.points[b + 1] }
+  function lastIndex() {
+    return draft ? nodeCount(draft.points) - 1 : -1
   }
   function draftNodeCount() {
     return draft ? nodeCount(draft.points) : 0
   }
-  function tangentOfDraft() {
-    const n = draftNodeCount()
-    if (n < 2) return { x: 1, y: 0 }
-    const a = { x: draft.points[(n - 2) * 7], y: draft.points[(n - 2) * 7 + 1] }
-    const b = lastPoint()
-    const dx = b.x - a.x
-    const dy = b.y - a.y
-    const len = Math.hypot(dx, dy)
-    return len > 1e-9 ? { x: dx / len, y: dy / len } : { x: 1, y: 0 }
-  }
+
   /** 当前道路（新建时用默认样式）的半宽（世界 km） */
   function halfWidthKm() {
     const { section } = sectionOf({ style, lanes })
@@ -122,261 +121,218 @@ export function createPenTool(options) {
     return px / 2 / scale
   }
 
-  /* ============================================================
-   * 吸附
-   * ============================================================ */
-
-  function roadAllowed(project, road, excludeId) {
-    if (!road || road.id === excludeId) return false
-    if (road.visible === false || road.locked === true) return false
+  function allowRoad(road) {
     const filters = state().filters
     if (filters?.kinds?.road === false) return false
     if (filters?.roadCategories && !filters.roadCategories.has(road.category)) return false
     return true
   }
 
-  function screenPointsOf(points) {
-    const n = nodeCount(points)
-    const out = new Array(n * 7)
-    const v = view()
-    for (let i = 0; i < n; i++) {
-      const b = i * 7
-      for (let k = 0; k < 7; k++) {
-        if (k === 2) {
-          out[b + 2] = points[b + 2]
-          continue
-        }
-        const isX = k === 0 || k === 3 || k === 5
-        out[b + k] = (points[b + k] - (isX ? v.baseX : v.baseY)) * v.scale + (isX ? v.offsetX : v.offsetY)
-      }
-    }
-    return out
+  /* ============================================================
+   * 吸附
+   * ============================================================ */
+
+  function findSnap(screen) {
+    const start = draftNodeCount() >= 2 ? { x: draft.points[0], y: draft.points[1] } : null
+    return findSnapTarget(state().project, view(), screen, {
+      radius: snapRadius,
+      // §6.2 优先级：`Ctrl` 固定（15°）期间不吸附；`Tab` 按住关（B-2）
+      snap: state().snap !== false && !ctrlHeld,
+      excludeRoads: draft?.roadId ? [draft.roadId] : [],
+      draftStart: start,
+      allowRoad,
+    })
+  }
+
+  /** 草稿的最后一个点（下一段/下一个点的出发点） */
+  function lastDraftPoint() {
+    if (!draft) return null
+    const n = nodeCount(draft.points)
+    return n > 0 ? getNode(draft.points, n - 1) : null
   }
 
   /**
-   * 找光标下的吸附目标（12 px）。优先级：草稿起点（可闭合）> 节点/端点 > 线段。
-   * @param {{x:number,y:number}} screen
+   * B-4（2026-12-04 用户口径）：`Ctrl` 时把**落点/预览**投影到「上一个草稿点」发出的
+   * 15° 射线上 —— 与拖节点同一套（线段必须落在某条射线上，而不是只锁位移方向）。
+   * @param {{x:number,y:number}} world
    */
-  function findSnap(screen) {
-    if (state().snap === false || !screen) return null
-    const project = state().project
-    const v = view()
-
-    // ① 草稿自己的起点 → 可闭合
-    if (draft && draftNodeCount() >= 2) {
-      const start = { x: draft.points[0], y: draft.points[1] }
-      const s = screenOfWorld(start)
-      if (Math.hypot(s.x - screen.x, s.y - screen.y) <= snapRadius) {
-        return { type: 'start', x: start.x, y: start.y, screen: s }
-      }
-    }
-
-    const exclude = draft?.roadId ?? null
-    let bestNode = null
-    for (const road of project.roads ?? []) {
-      if (!roadAllowed(project, road, exclude)) continue
-      const n = nodeCount(road.points)
-      for (let i = 0; i < n; i++) {
-        const b = i * 7
-        const world = { x: road.points[b], y: road.points[b + 1] }
-        const s = screenOfWorld(world)
-        const dist = Math.hypot(s.x - screen.x, s.y - screen.y)
-        if (dist <= snapRadius && (!bestNode || dist < bestNode.dist)) {
-          bestNode = { type: 'node', road: road.id, node: i, x: world.x, y: world.y, screen: s, dist }
-        }
-      }
-    }
-    if (bestNode) return bestNode
-
-    let bestSegment = null
-    for (const road of project.roads ?? []) {
-      if (!roadAllowed(project, road, exclude)) continue
-      const near = closestPoint(screenPointsOf(road.points), screen.x, screen.y, { closed: !!road.closed })
-      if (!near || near.dist > snapRadius) continue
-      if (!bestSegment || near.dist < bestSegment.dist) {
-        bestSegment = { type: 'segment', road: road.id, segment: near.from, t: near.t, x: near.x, y: near.y, screen: { x: near.x, y: near.y }, dist: near.dist }
-      }
-    }
-    if (bestSegment) {
-      // closestPoint 给的是**屏幕坐标**的点；换回世界
-      const world = worldOf(bestSegment.screen)
-      return { ...bestSegment, x: world.x, y: world.y, screen: screenOfWorld(world) }
-    }
-    return null
+  function projectOnRays(world) {
+    const origin = lastDraftPoint()
+    if (!origin || !world) return world
+    const dx = world.x - origin.x
+    const dy = world.y - origin.y
+    if (!(Math.hypot(dx, dy) > 1e-9)) return world
+    const angle = Math.round(Math.atan2(dy, dx) / ANGLE_STEP) * ANGLE_STEP
+    const dir = { x: Math.cos(angle), y: Math.sin(angle) }
+    const along = dx * dir.x + dy * dir.y
+    return { x: origin.x + dir.x * along, y: origin.y + dir.y * along }
   }
 
   /* ============================================================
-   * 圆模式
+   * 圆模式（几何在 `pen-arc.js`；这里只管锁圆 / 改扫角 / 落弧）
    * ============================================================ */
 
-  function computeCircle(mouseWorld) {
-    const pn = lastPoint()
-    if (!pn) return null
-    const t = tangentOfDraft()
-    const normal = { x: -t.y, y: t.x }
-    const h = (mouseWorld.x - pn.x) * normal.x + (mouseWorld.y - pn.y) * normal.y
-    const radius = Math.abs(h)
-    if (!(radius > 0)) return null
-    const center = { x: pn.x + normal.x * h, y: pn.y + normal.y * h }
-    const startAngle = Math.atan2(pn.y - center.y, pn.x - center.x)
-    const endAngle = Math.atan2(mouseWorld.y - center.y, mouseWorld.x - center.x)
-    const forward = normalizeAngle(endAngle - startAngle)
-    const sign = h >= 0 ? 1 : -1
-    let sweep = sign > 0 ? forward : forward - TAU
-    if (Math.abs(sweep) < 1e-9) sweep = sign * 1e-6
-    const validRadius = radius >= halfWidthKm()
-    return { center, radius, startAngle, sweep, sign, valid: validRadius, locked: false }
+  function previewCircle(mouseWorld) {
+    return computeCircle(draft.points, mouseWorld, halfWidthKm())
   }
 
-  function updateLockedSweep(mouseWorld, modifiers) {
-    if (!arc?.locked) return
-    const endAngle = Math.atan2(mouseWorld.y - arc.center.y, mouseWorld.x - arc.center.x)
-    const forward = normalizeAngle(endAngle - arc.startAngle)
-    let sweep = arc.sign > 0 ? forward : forward - TAU
-    if (Math.abs(sweep) < 1e-9) sweep = arc.sign * 1e-6
-    if (modifiers.ctrl) sweep = roundTo(ANGLE_STEP, sweep)
-    if (Math.abs(sweep) < 1e-6) sweep = arc.sign * 1e-6
-    if (Math.abs(sweep) >= CLOSE_DEG) sweep = arc.sign * TAU
-    arc = { ...arc, sweep, valid: arc.radius >= halfWidthKm() }
-  }
-
+  /**
+   * 落弧（C3 / C4 / C5）。
+   * 弧节点 = `[起点, …中间点…, 终点]`；起点就是草稿末点，所以：
+   * - 末点的 `out` 接管弧起点的 `out`（不再丢把手）；
+   * - 360° 时终点与起点重合 —— 丢掉重复终点，首点 `in` 接管弧末 `in`。
+   */
   function appendArc() {
-    if (!arc || !arc.valid) return false
+    if (!arc || !arc.valid || !draft) return false
     const nodes = arcToBezier(arc.center, arc.radius, arc.startAngle, arc.startAngle + arc.sweep)
-    if (nodes.length < 2 * 7) return false
-    const added = nodes.slice(7) // 第一个点就是草稿当前末端
-    for (let i = 0; i < nodeCount(added); i++) {
-      const b = i * 7
-      draft.points.push(added[b], added[b + 1], added[b + 2], added[b + 3], added[b + 4], added[b + 5], added[b + 6])
+    const m = nodeCount(nodes)
+    if (m < 2) return false
+    const full = Math.abs(arc.sweep) >= TAU - 1e-9
+    const index = lastIndex()
+    if (index < 0) return false
+
+    if (full) {
+      // C5：续绘里画 360° → 独立新环（原路一个字节不改）
+      if (draft.mode === 'continue' && draft.anchor) {
+        const ring = nodes.slice(0, (m - 1) * 7)
+        // 首点 = 原路端点：in = 弧末 in、out = 弧起 out
+        ring[3] = nodes[(m - 1) * 7 + 3]
+        ring[4] = nodes[(m - 1) * 7 + 4]
+        ring[5] = nodes[5]
+        ring[6] = nodes[6]
+        const snaps = new Array(nodeCount(ring)).fill(null)
+        snaps[0] = { type: 'node', road: draft.anchor.road, node: draft.anchor.node }
+        commitPayload(ringPayload(draft, ring, snaps))
+        draft = null
+        arc = null
+        snap = null
+        hint = '360°：已新建独立环路（起点与原路端点写 junction）'
+        onOverlayChange()
+        return true
+      }
+      // C4：全新草稿 → 首点接弧（只有"草稿本来就是这一个点"时才成立）
+      if (nodeCount(draft.points) === 1) {
+        draft.points[3] = nodes[(m - 1) * 7 + 3]
+        draft.points[4] = nodes[(m - 1) * 7 + 4]
+        draft.points[5] = nodes[5]
+        draft.points[6] = nodes[6]
+      }
+      // 末点 = 弧起点，接管它的 out
+      draft.points[index * 7 + 5] = nodes[5]
+      draft.points[index * 7 + 6] = nodes[6]
+      // 只追加中间点（1..m-2），丢弃重合的终点
+      for (let i = 1; i <= m - 2; i++) {
+        draft.points.push(
+          nodes[i * 7], nodes[i * 7 + 1], nodes[i * 7 + 2],
+          nodes[i * 7 + 3], nodes[i * 7 + 4], nodes[i * 7 + 5], nodes[i * 7 + 6],
+        )
+        draft.snaps.push(null)
+      }
+      draft.closed = true
+      draft.locked = true
+      arc = null
+      commit()
+      return true
+    }
+
+    // 普通弧：接管末点 out，追加 nodes[1..m-1]（第一点是末点本身）
+    draft.points[index * 7 + 5] = nodes[5]
+    draft.points[index * 7 + 6] = nodes[6]
+    for (let i = 1; i < m; i++) {
+      draft.points.push(
+        nodes[i * 7], nodes[i * 7 + 1], nodes[i * 7 + 2],
+        nodes[i * 7 + 3], nodes[i * 7 + 4], nodes[i * 7 + 5], nodes[i * 7 + 6],
+      )
       draft.snaps.push(null)
     }
-    if (Math.abs(arc.sweep) >= TAU - 1e-9) {
-      // 360°：弧的终点 = 弧的起点（上一个已有点）→ 丢掉重复终点，闭合后提交
-      draft.points.splice((nodeCount(draft.points) - 1) * 7, 7)
-      draft.snaps.pop()
-      draft.closed = true
-      commit()
-    }
+    draft.closed = false
+    draft.mergeTarget = null
     arc = null
+    hint = '已接弧（继续放点 / Enter 提交）'
+    onOverlayChange()
     return true
   }
 
   /* ============================================================
-   * 草稿
+   * 草稿（结构在 `pen-draft.js`，这里只接事件 / 发命令）
    * ============================================================ */
 
   function startContinue(road, node) {
-    const reversed = node === 0
-    const points = reversed ? reverseNodes(road.points, []).points : road.points.slice()
-    draft = {
-      points,
-      snaps: new Array(nodeCount(points)).fill(null),
-      roadId: road.id,
-      mode: 'continue',
-      closed: false,
-      mergeTarget: null,
-      baseCount: nodeCount(points),
-      source: road,
-      reversed,
-      sourceNodeCount: nodeCount(road.points),
-    }
+    draft = startContinueDraft(road, node)
     hint = `继续绘制 ${road.id}（Enter 提交 / Esc 取消）`
     onOverlayChange()
   }
 
-  function pushPoint(world, snapInfo) {
-    const node = makeNode(world.x, world.y, 0)
-    draft.points.push(...node)
-    draft.snaps.push(
-      snapInfo
-        ? { type: snapInfo.type, road: snapInfo.road, node: snapInfo.node, segment: snapInfo.segment, t: snapInfo.t }
-        : null,
-    )
-    // 只有**最新一点**落在别人的端点上才算"合并"，后续再点时解除
-    let mergeTarget = null
-    if (snapInfo?.type === 'node') {
-      const road = roadAt(state().project, snapInfo.road)
-      if (road && (snapInfo.node === 0 || snapInfo.node === nodeCount(road.points) - 1)) mergeTarget = snapInfo.road
-    }
-    draft.mergeTarget = mergeTarget
-    draft.closed = snapInfo?.type === 'start'
-  }
-
   function popPoint() {
     if (!draft) return false
-    const base = draft.baseCount ?? 0
-    if (nodeCount(draft.points) <= base) {
-      draft = null
-      hint = draft ? '退一步' : '草稿已退出（没有点了）'
-    } else {
-      draft.points.splice((nodeCount(draft.points) - 1) * 7, 7)
-      draft.snaps.pop()
-      draft.closed = false
-      draft.mergeTarget = null
-      hint = '退一步'
-    }
+    const result = popDraftPoint(draft)
+    draft = result.draft
+    hint = result.hint
     onOverlayChange()
     return true
   }
 
+  function commitPayload(payload) {
+    ctx.dispatch(commands.commitDraft(payload))
+  }
+
   function commit() {
     if (!draft) return false
-    let points = draft.points.slice()
-    let snaps = draft.snaps.slice()
-    let closed = !!draft.closed
-    const n = nodeCount(points)
-    if (n >= 2) {
-      const first = { x: points[0], y: points[1] }
-      const last = { x: points[(n - 1) * 7], y: points[(n - 1) * 7 + 1] }
-      if (samePoint(first, last)) {
-        points = points.slice(0, (n - 1) * 7)
-        snaps = snaps.slice(0, n - 1)
-        closed = true
-      }
-    }
-    const count = nodeCount(points)
-    if (count < 2 || (closed && count < 3)) {
-      hint = closed ? '闭合至少要 3 个点' : '至少 2 个点才能提交'
+    const result = buildCommitPayload(draft)
+    if (!result.ok) {
+      hint = result.hint
       onOverlayChange()
       return false
     }
-    const payload = {
-      points,
-      closed,
-      roadId: draft.mode === 'continue' ? draft.roadId : null,
-      targetRoad: closed ? null : draft.mergeTarget,
-      snaps,
-      style: draft.source?.style ?? style,
-      lanes: draft.source?.lanes ?? lanes,
-      category: draft.source?.category ?? DEFAULT_ROAD_CATEGORY,
-      level: draft.source?.level ?? 0,
-      structure: draft.source?.structure ?? 'ground',
-      oneway: draft.source?.oneway ?? 'no',
-      drivingSide: draft.source?.drivingSide ?? 'right',
-      name: draft.source?.name ?? '',
-      nameCustom: draft.source?.nameCustom === true,
-      properties: draft.source?.properties ?? {},
-      spans: draft.source?.spans ?? [],
-      styleRanges: draft.source?.styleRanges ?? [],
-      reversed: draft.reversed === true,
-      sourceNodeCount: draft.sourceNodeCount ?? 0,
-    }
-    ctx.dispatch(commands.commitDraft(payload))
+    if (result.payload) commitPayload(result.payload)
     draft = null
     arc = null
     snap = null
-    hint = closed ? '已提交（闭合路）' : '已提交道路'
+    pending = null
+    hint = result.closed ? '已提交（闭合路）' : '已提交道路'
     onOverlayChange()
     return true
   }
 
   /* ============================================================
-   * 指针 / 键盘
+   * 指针：C1 点击 = 角点 / 拖动 = 对称手柄
    * ============================================================ */
 
+  /** 由拖动向量算这个点的两侧把手（Shift 精细 0.2× / Ctrl 15°） */
+  function handlesFromDrag(downScreen, screen, modifiers) {
+    const v = view()
+    if (!(v.scale > 0)) return null
+    let dx = (screen.x - downScreen.x) / v.scale
+    let dy = (screen.y - downScreen.y) / v.scale
+    if (modifiers.shift) {
+      dx *= 0.2
+      dy *= 0.2
+    }
+    let vec = { x: dx, y: dy }
+    if (modifiers.ctrl) vec = lockAngle(vec)
+    const p = pending?.world
+    if (!p) return null
+    if (Math.hypot(vec.x, vec.y) * v.scale < DRAG_THRESHOLD) return null
+    return { in: { x: p.x - vec.x, y: p.y - vec.y }, out: { x: p.x + vec.x, y: p.y + vec.y } }
+  }
+
+  function previewNode() {
+    if (!pending) return null
+    const base = makeNode(pending.world.x, pending.world.y, 0)
+    const handles = pending.handles
+    if (handles) {
+      base[3] = handles.in.x
+      base[4] = handles.in.y
+      base[5] = handles.out.x
+      base[6] = handles.out.y
+    }
+    return base
+  }
+
   function pointerDown(input) {
+    if (input?.rightChord) return
     if (input?.button === 2) {
-      popPoint()
+      if (draft) popPoint()
       return
     }
     if (input?.button !== undefined && input.button !== 0) return
@@ -385,9 +341,10 @@ export function createPenTool(options) {
     cursor = screen
     const s = state()
 
+    // 圆模式：按下左键锁定 R / 圆心（§9.2）
     if (circleMode && draft && draftNodeCount() >= 1) {
       if (!arc?.locked) {
-        const circle = computeCircle(worldOf(screen))
+        const circle = previewCircle(worldOf(screen))
         if (!circle) return
         if (!circle.valid) {
           arc = { ...circle, valid: false }
@@ -402,26 +359,38 @@ export function createPenTool(options) {
       return
     }
 
-    // 没有草稿时：点到其它路的**端点** = 续绘
     snap = findSnap(screen)
+
+    // 没有草稿时：点到其它路的**端点** = 续绘（§10.8）
     if (!draft && snap?.type === 'node') {
       const road = roadAt(s.project, snap.road)
-      if (road && (snap.node === 0 || snap.node === nodeCount(road.points) - 1)) {
+      if (isEndpoint(road, snap.node)) {
         startContinue(road, snap.node)
         return
       }
     }
 
-    if (!draft) {
-      draft = { points: [], snaps: [], roadId: null, mode: 'new', closed: false, mergeTarget: null }
-      hint = '草稿开始（Enter 提交 / 右键退一步 / Esc 取消）'
+    if (draft?.locked) {
+      hint = '草稿已闭合（Enter 提交 / 右键退一步 / Esc 取消）'
+      onOverlayChange()
+      return
     }
-    const world = snap ? { x: snap.x, y: snap.y } : worldOf(screen)
-    pushPoint(world, snap)
-    if (snap?.type === 'start') hint = '已回到起点（Enter 闭合）'
-    else if (snap?.type === 'node') hint = `吸附到 ${snap.road}#n${snap.node}`
-    else if (snap?.type === 'segment') hint = `吸附到 ${snap.road} 的线段`
-    else hint = `放点 ${draftNodeCount()}`
+
+    if (!draft) draft = emptyDraft()
+    let world = snap ? { x: snap.x, y: snap.y } : worldOf(screen)
+    if (modifiers.ctrl) world = projectOnRays(world)
+    // C1：先只记下"按下"，抬起时再决定是角点还是曲线点
+    pending = { screen, world, snap, handles: null }
+    hint = '放点中（拖动 = 拉手柄）'
+    record('pen.point', {
+      x: Math.round(screen.x),
+      y: Math.round(screen.y),
+      world: `${world.x.toFixed(4)},${world.y.toFixed(4)}`,
+      snap: snap ? `${snap.type} ${addressOf({ kind: 'road', id: snap.road, type: 'node', node: snap.node })}` : 'none',
+      ctrl: modifiers.ctrl,
+      shift: modifiers.shift,
+      nodes: draftNodeCount(),
+    })
     onOverlayChange()
   }
 
@@ -429,35 +398,75 @@ export function createPenTool(options) {
     const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
     const modifiers = modifiersOf(input)
     cursor = screen
+
+    if (pending) {
+      const dist = Math.hypot(screen.x - pending.screen.x, screen.y - pending.screen.y)
+      pending.handles = dist >= DRAG_THRESHOLD ? handlesFromDrag(pending.screen, screen, modifiers) : null
+      hint = pending.handles ? '拉手柄（松手落点 · Shift 精细 · Ctrl 15°）' : '单击 = 角点'
+      onOverlayChange()
+      return
+    }
+
     if (arc?.locked) {
-      updateLockedSweep(worldOf(screen), modifiers)
+      arc = updateLockedSweep(arc, worldOf(screen), modifiers, halfWidthKm(), {
+        // B-2：吸附关掉（Tab 按住）时不做 355° → 360° 的近似
+        clampClose: state().snap !== false,
+      })
       onOverlayChange()
       return
     }
     if (circleMode && draft && draftNodeCount() >= 1) {
-      arc = computeCircle(worldOf(screen))
-      if (arc) hint = arc.valid ? `圆弧 R ${(arc.radius * 1000).toFixed(0)} m · ${Math.round((arc.sweep * 180) / Math.PI)}°` : 'R 太小（无效）'
+      arc = previewCircle(worldOf(screen))
+      if (arc) {
+        hint = arc.valid
+          ? `圆弧 R ${(arc.radius * 1000).toFixed(0)} m · ${Math.round((arc.sweep * 180) / Math.PI)}°`
+          : 'R 太小（无效）'
+      }
       onOverlayChange()
       return
     }
     snap = findSnap(screen)
-    if (snap) hint = snap.type === 'start' ? '可闭合（Enter）' : `吸附：${snap.type === 'node' ? `${snap.road}#n${snap.node}` : snap.road}`
+    if (snap) {
+      hint =
+        snap.type === 'start'
+          ? '可闭合（Enter）'
+          : `吸附：${snap.type === 'node' ? `${snap.road}#n${snap.node}` : snap.road}`
+    }
     onOverlayChange()
   }
 
-  function pointerUp() {
+  function pointerUp(input) {
+    const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
+    const modifiers = modifiersOf(input)
     if (arc?.locked) {
       appendArc()
+      onOverlayChange()
+      return
+    }
+    if (pending) {
+      const dist = Math.hypot(screen.x - pending.screen.x, screen.y - pending.screen.y)
+      const handles = dist >= DRAG_THRESHOLD ? handlesFromDrag(pending.screen, screen, modifiers) : null
+      hint = pushDraftPoint(draft, state().project, pending.world, pending.snap, handles)
+      pending = null
       onOverlayChange()
     }
   }
 
+  /* ============================================================
+   * 键盘
+   * ============================================================ */
+
   function keyDown(input) {
     const key = String(input?.key ?? '')
-    const modifiers = modifiersOf(input)
+    if (key === 'Control') {
+      // B-4 诊断：Ctrl 是"15° 固定"的修饰键，按住时把 24 条射线画出来（不消费按键）
+      ctrlHeld = true
+      onOverlayChange()
+      return false
+    }
     if (key === 'r' || key === 'R') {
       circleMode = true
-      if (draft && draftNodeCount() >= 1) hint = '圆模式：按住 R，移动鼠标定 R，按下左键锁圆'
+      if (draft && draftNodeCount() >= 1) hint = '圆模式：按住 R 移动鼠标定 R，按下左键锁圆'
       onOverlayChange()
       return false
     }
@@ -469,6 +478,9 @@ export function createPenTool(options) {
       if (arc) {
         arc = null
         hint = '取消圆弧'
+      } else if (pending) {
+        pending = null
+        hint = '取消这个点'
       } else if (draft) {
         draft = null
         hint = '草稿已清空'
@@ -477,22 +489,42 @@ export function createPenTool(options) {
       return true
     }
     if (key === 'Backspace') {
-      popPoint()
-      return true
+      // 2026-12-04 验收：`Backspace` 这条额外操作撤掉 —— 右键退一步已经够用，
+      // 也不再需要"用退一步把闭合草稿重新开环"这个隐藏功能。
+      return false
     }
     if (key === 'Tab') {
-      const on = ctx.toggleSnap()
-      hint = `吸附 ${on ? '开' : '关'}`
+      // B-2（2026-12-04 用户口径）：`Tab` = **按住**关吸附，松开恢复；不再"按一次切一次"
+      if (!tabHeld) {
+        tabHeld = true
+        snapBeforeTab = state().snap !== false
+        ctx.setSnap(false)
+      }
+      hint = '吸附 关（按住 Tab 临时关；松开恢复）'
       onOverlayChange()
       return true
     }
-    if (modifiers.ctrl && key.toLowerCase() === 'z') {
-      ctx.undo()
+    if (input?.modifiers?.ctrl && key.toLowerCase() === 'z') {
+      // 2026-12-04 用户定：**绘制中 Ctrl+Z = 退一步（与右键同一动作）**，
+      // 不是全局撤销 —— 草稿还没落库，撤全局会把之前画好的路删掉。
+      if (draft) {
+        popPoint()
+        hint = draft ? '撤销这一笔（= 右键退一步 · 再按继续退 · Enter 提交 · Esc 全丢）' : '草稿已退到空（已退出绘制）'
+      } else {
+        const result = ctx.undo()
+        hint = result?.ok ? '撤销' : result?.reason === 'transaction' ? '拖动中不能撤销' : '没有可撤销的'
+      }
       onOverlayChange()
       return true
     }
-    if (modifiers.ctrl && key.toLowerCase() === 'y') {
-      ctx.redo()
+    if (input?.modifiers?.ctrl && key.toLowerCase() === 'y') {
+      // 草稿不进历史 → 绘制中没有可重做的东西；不给全局重做，免得把旧路"复活"在草稿下面
+      if (draft) {
+        hint = '绘制中不能重做（Ctrl+Z = 退一步 · Enter 提交）'
+      } else {
+        const result = ctx.redo()
+        hint = result?.ok ? '重做' : '没有可重做的'
+      }
       onOverlayChange()
       return true
     }
@@ -500,9 +532,28 @@ export function createPenTool(options) {
   }
 
   function keyUp(input) {
+    if (String(input?.key) === 'Tab') {
+      if (tabHeld) {
+        tabHeld = false
+        ctx.setSnap(snapBeforeTab)
+        hint = `吸附 ${snapBeforeTab ? '开' : '关'}（松开 Tab）`
+        onOverlayChange()
+      }
+      return true
+    }
+    if (String(input?.key) === 'Control') {
+      ctrlHeld = false
+      onOverlayChange()
+      return false
+    }
     if (String(input?.key) === 'r' || String(input?.key) === 'R') {
       circleMode = false
       if (!arc?.locked) arc = null
+      onOverlayChange()
+      return false
+    }
+    if (String(input?.key) === 'Shift' && pending) {
+      pending.handles = null
       onOverlayChange()
       return false
     }
@@ -513,7 +564,9 @@ export function createPenTool(options) {
     draft = null
     arc = null
     snap = null
-    hint = '单击放点 · Enter 提交 · 右键退一步 · 按住 R 画弧'
+    pending = null
+    ctrlHeld = false
+    hint = '单击放点 · 拖动拉手柄 · Enter 提交 · 右键退一步 · 按住 R 画弧'
     onOverlayChange()
   }
 
@@ -521,24 +574,80 @@ export function createPenTool(options) {
     draft = null
     arc = null
     snap = null
+    pending = null
+    ctrlHeld = false
+    if (tabHeld) {
+      tabHeld = false
+      ctx.setSnap(snapBeforeTab)
+    }
+  }
+
+  /**
+   * B-4 诊断：按住 `Ctrl` 时，从"下一段会出发的位置"画 24 条 15° 射线。
+   * 下一个落点应当落在这 24 条之一上（含预览）；射线只做可视化，不改变数据。
+   */
+  function raysInfo() {
+    if (!ctrlHeld || !draft || draft.locked) return null
+    const origin = pending?.world ?? lastDraftPoint()
+    if (!origin) return null
+    const v = view()
+    const scale = v.scale > 0 ? v.scale : 1
+    const length = (Math.hypot(v.width || 1000, v.height || 700) / scale) * 1.1
+    const world = cursor ? worldOf(cursor) : null
+    const highlightAngle = world ? Math.atan2(world.y - origin.y, world.x - origin.x) : null
+    return { origin: { x: origin.x, y: origin.y }, length, highlightAngle }
   }
 
   function overlay() {
-    if (!draft) return []
-    const worldCursor = cursor ? worldOf(cursor) : null
-    return draftDecorations(
-      {
-        points: draft.points,
-        cursor: worldCursor,
-        snap: snap ? { x: snap.x, y: snap.y, kind: snap.type } : null,
-        circle: arc,
-      },
-      view(),
-    )
+    const items = []
+    if (draft) {
+      const preview = previewNode()
+      const points = preview ? [...draft.points, ...preview] : draft.points
+      const cursorWorld = cursor ? worldOf(cursor) : null
+      // B-1：**预览 = 落点** —— 有吸附目标时橡皮筋停在吸附点，而不是原始光标（两套坐标是 B-1 的第二个病根）
+      const target = snap ? { x: snap.x, y: snap.y } : cursorWorld
+      // B-4：按住 Ctrl 时，橡皮筋端点也投影到 15° 射线上（预览 = 落点）
+      const shownCursor = target && ctrlHeld ? projectOnRays(target) : target
+      items.push(
+        ...draftDecorations(
+          {
+            points,
+            activeHandleIndex: pending?.handles ? nodeCount(points) - 1 : null,
+            cursor: draft.locked ? null : preview ? null : shownCursor,
+            snap: snap && !pending ? { x: snap.x, y: snap.y, kind: snap.type } : pending?.snap ? { x: pending.snap.x, y: pending.snap.y, kind: pending.snap.type } : null,
+            circle: arc,
+            hideDraftPath: circleMode,
+            rays: raysInfo(),
+          },
+          view(),
+        ),
+      )
+    } else if (snap) {
+      items.push(...draftDecorations({ points: [], snap: { x: snap.x, y: snap.y, kind: snap.type } }, view()))
+    }
+    return items
   }
 
   function status() {
-    return { hint, cursor: 'crosshair', gesture: draft ? 'draft' : null }
+    return {
+      hint,
+      // 调试面板要的是"光标屏幕坐标"（它自己再换算世界坐标）；CSS 光标由 input.js 管
+      cursor: cursor ? { ...cursor } : null,
+      gesture: draft ? 'draft' : null,
+      draft: draft
+        ? {
+            nodes: nodeCount(draft.points),
+            closed: !!draft.closed,
+            locked: !!draft.locked,
+            roadId: draft.roadId ?? null,
+          }
+        : null,
+      snap: snap ?? null,
+      cursorScreen: cursor ? { ...cursor } : null,
+      circle: arc
+        ? { valid: !!arc.valid, locked: !!arc.locked, radius: arc.radius, sweepDeg: (arc.sweep * 180) / Math.PI }
+        : null,
+    }
   }
 
   return { id: 'pen', activate, deactivate, pointerDown, pointerMove, pointerUp, keyDown, keyUp, overlay, status, cancel: deactivate }

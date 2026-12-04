@@ -375,7 +375,10 @@ describe('§7 框选几何', () => {
       basemaps: [],
     })
     const result = boxTest(project, VIEW, { minX: 0, minY: 0, maxX: 300, maxY: 250 })
-    expect(result.candidates.map((e) => e.id).sort()).toEqual(['poi_1', 'region_1', 'road_1'])
+    // 2026-12-04：道路框选产出**节点 + 线段**两类条目（id 会重复），其余要素仍是单条
+    expect([...new Set(result.candidates.map((e) => e.id))].sort()).toEqual(['poi_1', 'region_1', 'road_1'])
+    expect(result.candidates.some((e) => e.type === 'segment' && e.id === 'road_1')).toBe(true)
+    expect(result.candidates.some((e) => e.type === 'node' && e.id === 'road_1')).toBe(true)
   })
 
   it('框完全落在洞里 → 区域不被选中', () => {
@@ -402,6 +405,6 @@ describe('§7 框选几何', () => {
       regions: [makeRegion('region_1', square)],
     })
     const result = boxTest(project, VIEW, { minX: 0, minY: 0, maxX: 400, maxY: 400 }, { filters: createFilters({ region: false }) })
-    expect(result.candidates.map((e) => e.id)).toEqual(['road_1'])
+    expect([...new Set(result.candidates.map((e) => e.id))]).toEqual(['road_1'])
   })
 })

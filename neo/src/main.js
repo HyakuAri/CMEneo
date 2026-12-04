@@ -26,20 +26,32 @@ import { createStore } from './l5-store/index.js'
 import { createToolManager } from './l4-tools/index.js'
 import { createSelectTool } from './l4-tools/select.js'
 import { createPenTool } from './l4-tools/pen.js'
-import { createNodeEditTool } from './l4-tools/node-edit.js'
 import { selectionDecorations } from './l4-tools/assumed-decorate.js'
-import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand } from './l5-commands/common.js'
-import { commitDraftCommand, splitRoadCommand } from './l5-commands/road.js'
+import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand, moveSegmentsCommand } from './l5-commands/common.js'
+import { commitDraftCommand } from './l5-commands/road-draft.js'
+import { mergeRoadsCommand, reverseRoadCommand, simplifyBlockedReason, simplifyRoadCommand, splitAtSegmentsCommand } from './l5-commands/road.js'
 import { deleteNodeCommand, insertPointCommand, setNodeHandlesCommand, setNodeTypeCommand } from './l5-commands/road-nodes.js'
+import { deleteEntriesCommand } from './l5-commands/road-delete.js'
+import { dropJunctionMemberCommand } from './l5-commands/junction.js'
+import {
+  dematerializeAllCommand,
+  dematerializeCommand,
+  materializeAllCommand,
+  materializeCommand,
+} from './l5-commands/virtual.js'
 import { createBus } from './l6-ui/bus.js'
 import { createToolbar } from './l6-ui/toolbar.js'
 import { createStatusbar } from './l6-ui/statusbar.js'
+import { createMenu } from './l6-ui/menu.js'
 import { attachInputs } from './l6-ui/input.js'
 import { createEmptyProject, migrate, projectStats, validate } from './l0-model/schema.js'
 import { buildFakeScene, projectBounds, BASE_SCALE } from './l2-scene/fake-build.js'
 import { clamp } from './l0-geom/vector.js'
 import { zoomBy } from './l0-geom/view.js'
-import { isDebug, log, warn } from './debug.js'
+import { isDebug, log, setDebug, warn } from './debug.js'
+import { logSnapshot } from './debug-log.js'
+import { createDebugPanel, eventLines } from './l6-ui/debug-panel.js'
+import { addressOf, debugDecorations, segmentLevels } from './l4-tools/debug-decorate.js'
 
 const DEFAULT_FIXTURE = '004-roundabout'
 /** 手写样本目录，其次生成样本目录（road-lab / 006–008） */
@@ -171,6 +183,7 @@ async function main() {
   let view = buildView()
   const backend = createCanvasBackend({ canvas, dpr, background: '#f4f4f2' })
   const hud = makeHud()
+  let panel = createDebugPanel()
 
   /* ── E-3：状态中心 + 工具 + UI ───────────────────────── */
 
@@ -179,31 +192,44 @@ async function main() {
 
   const bus = createBus()
   const tools = createToolManager()
+  const menu = createMenu({ mount: app })
   let lastScene = null
   /** rAF 合并：一次事件循环里多次 requestRedraw 只画一帧 */
   let raf = 0
 
+  /** 右键菜单：工具给屏幕坐标（画布内），这里换成 client 坐标 */
+  function requestMenu({ screen, items }) {
+    const rect = canvas.getBoundingClientRect()
+    menu.open({ clientX: rect.left + screen.x, clientY: rect.top + screen.y, items })
+  }
+
   const selectTool = createSelectTool({
     ctx: store,
-    commands: { moveFeatures: moveFeaturesCommand, moveNodes: moveNodesCommand, deleteFeatures: deleteFeaturesCommand },
-    getView: () => view,
-    getScene: () => lastScene,
-    onOverlayChange: () => requestRedraw(),
-  })
-
-  const nodeEditTool = createNodeEditTool({
-    ctx: store,
     commands: {
+      moveFeatures: moveFeaturesCommand,
+      moveNodes: moveNodesCommand,
+      moveSegments: moveSegmentsCommand,
+      deleteFeatures: deleteFeaturesCommand,
+      deleteEntries: deleteEntriesCommand,
+      mergeRoads: mergeRoadsCommand,
+      reverseRoad: reverseRoadCommand,
+      simplifyRoad: simplifyRoadCommand,
+      simplifyBlockedReason,
+      splitSegments: splitAtSegmentsCommand,
       insertPoint: insertPointCommand,
       deleteNode: deleteNodeCommand,
       setHandles: setNodeHandlesCommand,
       setNodeType: setNodeTypeCommand,
-      moveNodes: moveNodesCommand,
-      splitRoad: splitRoadCommand,
+      detachJunction: dropJunctionMemberCommand,
+      materialize: materializeCommand,
+      materializeAll: materializeAllCommand,
+      dematerialize: dematerializeCommand,
+      dematerializeAll: dematerializeAllCommand,
     },
     getView: () => view,
     getScene: () => lastScene,
     onOverlayChange: () => requestRedraw(),
+    onRequestMenu: requestMenu,
   })
 
   const penTool = createPenTool({
@@ -215,7 +241,6 @@ async function main() {
   })
 
   tools.register(selectTool)
-  tools.register(nodeEditTool)
   tools.register(penTool)
   tools.activate('select')
 
@@ -224,9 +249,14 @@ async function main() {
 
   function draw() {
     const state = store.getState()
+    const status = tools.status()
     project = state.project
     const scene = buildFakeScene(project, view)
-    scene.decorations = [...selectionDecorations(project, state.selection, view), ...tools.overlay()]
+    scene.decorations = [
+      ...selectionDecorations(project, state.selection, view),
+      ...tools.overlay(),
+      ...debugDecorations(project, view, { selection: state.selection, status }),
+    ]
     const stats = backend.render(scene)
     if (hud) {
       hud.textContent =
@@ -235,15 +265,101 @@ async function main() {
         `items ${stats.items}  draw ${stats.drawCalls}\n` +
         `frame ${stats.ms} ms  fps ${stats.fps}\n` +
         `scale ${Math.round(view.scale)} px/km (${Math.round((view.scale / BASE_SCALE) * 100)}%)\n` +
-        `selection ${state.selection.entries.length}  ${tools.activeId}`
+        `snap ${state.snap === false ? 'OFF' : 'ON'}  ${tools.activeId}`
     }
+    if (panel) panel.update(panelData(state, status, stats))
     log('main', 'frame', stats)
     return scene
   }
 
+  /** 调试面板的取数：全部是"能抄进 issue 的数字" */
+  function panelData(state, status, stats) {
+    const head = [
+      `${tools.activeId}  snap ${state.snap === false ? 'OFF' : 'ON'}  ${Math.round(view.scale)} px/km`,
+      `view ${Math.round(view.width)}×${Math.round(view.height)}  base ${view.baseX.toFixed(2)},${view.baseY.toFixed(2)}`,
+      `items ${stats.items} draw ${stats.drawCalls} ${Math.round(stats.ms)}ms`,
+    ]
+    const cursor = status?.cursor ?? status?.cursorScreen ?? null
+    if (cursor) {
+      const world = { x: (cursor.x - view.offsetX) / view.scale + view.baseX, y: (cursor.y - view.offsetY) / view.scale + view.baseY }
+      head.push(`cursor ${Math.round(cursor.x)},${Math.round(cursor.y)} → ${world.x.toFixed(4)},${world.y.toFixed(4)}`)
+    }
+    const selection = []
+    selection.push(`${state.selection.level} × ${state.selection.entries.length}`)
+    for (const entry of state.selection.entries.slice(0, 8)) selection.push(`  ${addressOf(entry)}`)
+    const hover = []
+    if (status?.hit?.entry) {
+      hover.push(`${addressOf(status.hit.entry)}  type=${status.hit.type ?? '?'}  d=${Number(status.hit.dist ?? 0).toFixed(1)}px`)
+    } else {
+      hover.push('(无命中)')
+    }
+    const snap = []
+    if (status?.snap) {
+      const t = status.snap
+      snap.push(
+        `${t.type} ${t.road ?? ''}${t.node !== undefined ? `#n${t.node}` : ''}${t.segment !== undefined ? `@s${t.segment}` : ''}` +
+          `${Number.isFinite(t.t) ? ` t=${t.t.toFixed(3)}` : ''} d=${Number(t.dist ?? 0).toFixed(1)}px`,
+      )
+    } else {
+      snap.push('(无)')
+    }
+    const drag = []
+    drag.push(`gesture ${status?.gesture ?? 'idle'}`)
+    if (status?.draft) {
+      drag.push(`draft ${status.draft.nodes}点${status.draft.closed ? ' 闭合' : ''}${status.draft.locked ? ' 锁定' : ''}`)
+    }
+    if (status?.circle) {
+      drag.push(`circle r=${status.circle.radius.toFixed(3)}km sweep=${Math.round(status.circle.sweepDeg)}°${status.circle.locked ? ' 锁' : ''}`)
+    }
+    // 拖动中：点坐标 / 吸附坐标 / 偏差（用户要"两个坐标都写出来"）
+    if (status?.snapFrom && status?.snap) {
+      drag.push(
+        `snap P=${status.snapFrom.x.toFixed(4)},${status.snapFrom.y.toFixed(4)}` +
+          ` → S=${status.snap.x.toFixed(4)},${status.snap.y.toFixed(4)} d=${Number(status.snap.dist ?? 0).toFixed(1)}px`,
+      )
+    }
+    const roads = []
+    const all = state.project.roads ?? []
+    roads.push(`roads ${all.length}  junctions ${(state.project.junctions ?? []).length}  pins ${(state.project.pins ?? []).length}`)
+    for (const road of all.slice(0, 12)) {
+      const n = Math.round((road.points?.length ?? 0) / 7)
+      const levels = segmentLevels(road)
+      const uniform = levels.every((level) => level === levels[0])
+      roads.push(
+        `${road.id} L${road.level ?? 0} ${n}n${road.closed ? ' 环' : ''}${road.locked ? ' 锁' : ''}` +
+          `${uniform ? '' : ` segLv[${levels.join(',')}]`}`,
+      )
+    }
+    const refs = []
+    for (const [i, junction] of (state.project.junctions ?? []).entries()) {
+      refs.push(
+        `J${i + 1} ${(junction.members ?? []).map((m) => `${m.road}#n${m.node}`).join(' + ')}` +
+          `${(junction.inserted ?? []).length ? `  ins[${(junction.inserted ?? []).map((x) => `${x.road}#n${x.node} t=${Number(x.t).toFixed(3)}`).join(';')}]` : ''}`,
+      )
+    }
+    for (const [i, pin] of (state.project.pins ?? []).entries()) {
+      refs.push(`P${i + 1} ${pin.road}#n${pin.node} t=${Number(pin.t).toFixed(3)}`)
+    }
+    return { head, selection, hover, snap, drag, draft: [], roads, refs, events: eventLines(logSnapshot()) }
+  }
+
+  /** 调试开关（工具栏「调试」/ F2 / ?debug=1 三条路都走这里）：开关后立刻生效，不用刷新 */
+  function toggleDebug() {
+    const next = !isDebug()
+    setDebug(next)
+    if (panel) {
+      panel.element.remove()
+      panel = null
+    }
+    if (next) panel = createDebugPanel()
+    requestRedraw()
+    refreshUi()
+    return next
+  }
+
   function refreshUi() {
     const state = store.getState()
-    const toolStatus = { ...tools.status(), toolId: tools.activeId }
+    const toolStatus = { ...tools.status(), toolId: tools.activeId, debug: isDebug() }
     toolbar.update(state, toolStatus)
     statusbar.update(state, toolStatus)
   }
@@ -278,11 +394,6 @@ async function main() {
       requestRedraw()
       return
     }
-    if (action === 'node-edit') {
-      tools.activate('node-edit')
-      requestRedraw()
-      return
-    }
     if (action === 'undo') {
       store.undo()
       return
@@ -300,6 +411,10 @@ async function main() {
     if (action === 'fit') {
       view = fitView(project, app.clientWidth || innerWidth, app.clientHeight || innerHeight, dpr)
       requestRedraw()
+      return
+    }
+    if (action === 'debug') {
+      toggleDebug()
     }
   })
 
@@ -313,6 +428,14 @@ async function main() {
     },
     tools,
     requestRedraw,
+  })
+
+  // 调试开关的键盘入口（F2）：与工具栏按钮、?debug=1 等价
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'F2') {
+      event.preventDefault()
+      toggleDebug()
+    }
   })
 
   // 滚轮缩放：以光标为锚点（第 6.1 节）
@@ -357,11 +480,31 @@ async function main() {
     store,
     tools,
     inputs,
+    menu,
     backend,
     getView: () => view,
     getScene: () => lastScene,
     stats: () => backend.stats(),
     projectStats: () => projectStats(store.getState().project),
+    /** 一键导出当前调试快照（复制粘贴给 issue / 报告） */
+    debug: () => ({
+      view: { ...view },
+      snap: store.getState().snap,
+      tool: tools.activeId,
+      status: tools.status(),
+      selection: store.getState().selection,
+      roads: (store.getState().project.roads ?? []).map((road) => ({
+        id: road.id,
+        level: road.level,
+        closed: !!road.closed,
+        nodes: Math.round((road.points?.length ?? 0) / 7),
+        segmentLevels: segmentLevels(road),
+        spans: road.spans ?? [],
+      })),
+      junctions: store.getState().project.junctions ?? [],
+      pins: store.getState().project.pins ?? [],
+      events: logSnapshot(),
+    }),
   }
 }
 

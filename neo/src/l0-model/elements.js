@@ -400,3 +400,31 @@ export function migrateJunction(junction, stats) {
   stats.count('junctions')
   return true
 }
+
+/* ── 实体化插入点（v6，D22）────────────────────────────────── */
+
+/**
+ * 归一化一条 pin（`X` 实体化出来的单条节点记录，D22）。
+ * 形状 `{road, node, t}`；`road` 必须存在、`node` 必须是整数、`t` 钳到 [0,1]。
+ * pin 不参与渲染 / 命中 / E-7 heal，只是"这个点是 X 插出来的"的 provenance。
+ * @param {object} pin
+ * @param {object} project
+ * @param {object} stats
+ * @returns {boolean} 是否保留
+ */
+export function migratePin(pin, project, stats) {
+  const road = str(pin.road)
+  if (!road || !Number.isInteger(pin.node) || pin.node < 0) {
+    stats.count('badPins')
+    return false
+  }
+  const exists = Array.isArray(project?.roads) && project.roads.some((item) => isObj(item) && item.id === road)
+  if (!exists) {
+    stats.count('danglingPins')
+    return false
+  }
+  pin.road = road
+  pin.t = Math.min(1, Math.max(0, num(pin.t, 0)))
+  stats.count('pins')
+  return true
+}

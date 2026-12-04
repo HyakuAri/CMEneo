@@ -30,7 +30,8 @@
  * | 2 | neo 第一版 | `category` + `style{}` + `styleRanges[]` + `nameCustom` |
  * | 3 | neo 断面版（已废弃） | v2 + `profile` + `spans`；`profile` 已被决策 D12 删除 |
  * | 4 | neo 车道版 | `lanes{count, divided, separator}` + `attach`；见决策 D12 |
- * | 5 | neo 路口版（当前） | v4 + `junctions[]`（连接 provenance，D14 / D20） |
+ * | 5 | neo 路口版 | v4 + `junctions[]`（连接 provenance，D14 / D20） |
+ * | 6 | neo 插入点版（当前） | v5 + `pins[]`（`X` 实体化的单点 provenance，D22） |
  *
  * 第 4.1 节的 typedef 写的是 `version: 2`，而第 4.8 节的完整示例是 `"version": 3`；
  * 本文档以 4.8 的示例为准，并保留 v2 / v3 作为可载入的中间版本，见 `l0-model/schema.js` 的 `migrate()`。
@@ -56,13 +57,14 @@
 /**
  * 地图存档根对象。
  * @typedef {Object} Project
- * @property {number} version               当前为 5，见文件头版本表
+ * @property {number} version               当前为 6，见文件头版本表
  * @property {Crs} crs
  * @property {Extent} extent                地图范围（km）
  * @property {Road[]} roads
  * @property {Region[]} regions
  * @property {Rail[]} rails
  * @property {Junction[]} junctions         拓扑连接的 provenance（D14 / D20）；视觉交叉**不落盘**
+ * @property {Pin[]} pins                   `X` 实体化出来的单个插入点（D22）；不是连接，不参与渲染/命中
  * @property {Poi[]} pois
  * @property {TextNote[]} texts             纯净文字注记（独立实体，不是标签）
  * @property {Style[]} styles               用户自定义样式（内置预设样式不存盘）
@@ -306,6 +308,22 @@
  * @property {-1|0|1} level                同 level 才成立（D15：路口面只做同层）
  * @property {Array<{road:string, node:number}>} members   成员路在路口的节点
  * @property {Array<{road:string, node:number, t:number}>} inserted  吸附插入的节点（t ∈ [0,1]）
+ */
+
+/* ============================================================
+ * Pin —— 单点实体化的 provenance（决策 D22 / 存档 v6）
+ * ============================================================ */
+
+/**
+ * `X` 在**一条路**上插出来的那个节点（不在任何 junction 里时）。
+ *
+ * 它不是连接：`Z` 靠 `t` 反算原段并精确还原（D22），渲染 / 命中 / E-7 heal 都忽略它。
+ * 同点出现第二条真实节点时 pin **升级**成 junction；junction 降到 1 个成员时**降级**成 pin。
+ * 不变量：结构编辑（插/删/拆分/合并/反转）要像 junction 一样同步 `node` 下标。
+ * @typedef {Object} Pin
+ * @property {string} road                 道路 id
+ * @property {number} node                 该路上的节点下标
+ * @property {number} t                    插入时的段内 de Casteljau 参数（0..1），`Z` 反算原段用
  */
 
 /* ============================================================

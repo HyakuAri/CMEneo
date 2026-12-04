@@ -234,6 +234,81 @@ export function moveNodes(project, entries, dx, dy) {
 }
 
 /* ============================================================
+ * 移动线段（2026-12-04 验收：段拖动只搬这一段 + 它两端的点）
+ * ============================================================ */
+
+/**
+ * 平移选中的**线段**：只有这一段（以及它的两个端点）走，相邻段被拉长/压短。
+ *
+ * 几何口径（B1 修订）：
+ * - 节点位置：被选中段的两个端点都跟着走（`-` 连着左右两个 `。`）；
+ * - 把手：把手是**段自己的**控制点 —— `节点 k` 的 `out` 属于段 `k`，`in` 属于段 `k-1`，
+ *   所以只搬"属于被选段"的那一侧，另一侧不动 → 相邻段自然变成 `/` 和 `\`；
+ * - 同一节点被两个相邻选中段共用时，位置只搬一次（位移相同）；
+ * - 闭合路的最后一段是 `n-1 → 0`。
+ *
+ * @param {object} project
+ * @param {Array<{id:string, segment:number}>} items 线段条目
+ * @param {number} dx @param {number} dy
+ */
+export function moveSegments(project, items, dx, dy) {
+  if (!project || (!dx && !dy) || !Array.isArray(items) || !items.length) return project
+  const byRoad = new Map()
+  for (const item of items) {
+    if (!item || !item.id || !Number.isInteger(item.segment)) continue
+    if (!byRoad.has(item.id)) byRoad.set(item.id, new Set())
+    byRoad.get(item.id).add(item.segment)
+  }
+  if (!byRoad.size) return project
+
+  let changed = false
+  const roads = (project.roads ?? []).map((road) => {
+    if (!road || road.locked === true || !Array.isArray(road.points)) return road
+    const wanted = byRoad.get(road.id)
+    if (!wanted) return road
+    const n = Math.floor(road.points.length / STRIDE)
+    if (n < 2) return road
+    const last = road.closed ? n - 1 : n - 2
+    const segments = [...wanted].filter((s) => Number.isInteger(s) && s >= 0 && s <= last)
+    if (!segments.length) return road
+    const picked = new Set(segments)
+    const out = road.points.slice()
+    const movedNodes = new Set()
+    for (const s of segments) {
+      movedNodes.add(s)
+      movedNodes.add((s + 1) % n)
+    }
+    for (const k of movedNodes) {
+      const b = k * STRIDE
+      out[b] += dx
+      out[b + 1] += dy
+      if (picked.has((k - 1 + n) % n)) {
+        out[b + 3] += dx
+        out[b + 4] += dy
+      }
+      if (picked.has(k)) {
+        out[b + 5] += dx
+        out[b + 6] += dy
+      }
+    }
+    changed = true
+    return { ...road, points: out }
+  })
+  return changed ? { ...project, roads } : project
+}
+
+/**
+ * @param {Array<{id:string, segment:number}>} items @param {number} dx @param {number} dy
+ */
+export function moveSegmentsCommand(items, dx, dy) {
+  return {
+    id: 'common.move-segments',
+    label: `移动 ${items?.length ?? 0} 段`,
+    apply: (project) => moveSegments(project, items, dx, dy),
+  }
+}
+
+/* ============================================================
  * 删除
  * ============================================================ */
 

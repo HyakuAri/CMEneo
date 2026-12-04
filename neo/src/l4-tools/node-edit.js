@@ -1,36 +1,39 @@
 /**
- * l4-tools · 节点编辑工具（规范 §6.5–§6.7 / §0.5 右键）
+ * l4-tools · **节点编辑控制器**（规范 §6.5–§6.7 / §0.5；E-4.1 **并入选择工具**，不占工具位）
  *
- * 只做"改已存在的路"：拖手柄、拖节点（Alt = 只动这一条路的这个点）、右键插点/删点、
- * `C`/`S` 切点型。整条路的增删 / 闭合 / 续绘在钢笔工具里。
+ * E-4 里它是一支独立工具（工具栏第三个按钮）。A1 之后：「选择本身就包含节点」，
+ * 所以本文件只导出 `createNodeEditor()` —— 一支挂在 `select.js` 里的**内部控制器**，
+ * 由选择工具在指针 / 键盘事件里先问它"这次你接不接"。
+ *
+ * ── 接什么 ──────────────────────────────────────────────────────
+ * | 手势 | 行为 |
+ * |---|---|
+ * | 左键按在手柄上（子级 + **单选一个点**） | 拖手柄（默认对称等长，`Alt` 只动这一侧，B2） |
+ * | 右键 + Shift | 在选中路上投影插点（`insertNodeAtT` 保形） |
+ * | 右键 + Alt | 删 6px 内最近的点（走 §10.0 的连通分量删除） |
+ * | **右键按住 + 左键** | 角点 ⇄ 平滑点；这次右键不再弹菜单（A2） |
+ * | 右键（无修饰，抬起时） | 小菜单：添加节点 / 简化（删光标那个点）/ 反转（A4） |
+ * | `C` / `S` | 切点型（键盘兜底；`C` 对角点幂等，A5） |
+ *
+ * 节点的**拖动**不在这里：选择工具的拖动计划已按共享节点组处理（§6.6 ①/②），
+ * 这里只负责"手柄是绝对坐标"这类真正的节点级编辑，避免两份拖动逻辑。
  *
  * ── 依赖方向 ────────────────────────────────────────────────────
- * 与 select 工具一致：**不 import 任何 l5 模块**，`ctx`（store）与 `commands`（命令工厂）
- * 由装配层注入。
- *
- * ── 本轮范围 ────────────────────────────────────────────────────
- * ✅ 手柄拖动（对称 / Alt 只动一侧 / Ctrl 15° / Shift 精细）
- * ✅ 节点拖动（默认共享节点组一起走；Alt 只动这条路的这个点）
- * ✅ 右键+Shift 插点（投影 t → `insertNodeAtT`，保形）；右键+Alt 删点（6px 内）
- * ✅ `C` 角点 / `S` 平滑（§6.5 公式）；`Delete` 点/段（点删 / 段拆）
- * ❌ 草稿里的右键（属钢笔，未提交的草稿不是"已存在的路"）
+ * 与 select 一致：**不 import 任何 l5 模块**，`ctx` / `commands` 由装配层注入。
  */
 
 import { closestPoint } from '../l0-geom/bezier.js'
 import { getNode, nodeCount } from '../l0-model/nodes.js'
-import { hitTest, indexProject, sharedNodeGroup } from '../l4-hit/index.js'
-import {
-  applyOperation,
-  entriesEqual,
-  escapeSelection,
-  raiseToFeatures,
-  settleClick,
-} from '../l4-hit/selection.js'
+import { hitTest } from '../l4-hit/index.js'
+import { entriesEqual, nodeEntry } from '../l4-hit/selection.js'
 import { handleDecorations } from './assumed-decorate.js'
+import { toScreenPoints } from './snap.js'
 
-export const DRAG_THRESHOLD = 4
 const ANGLE_STEP = Math.PI / 12
 const PRECISION_FACTOR = 0.2
+/** 手柄 / 节点命中半径（与 l4-hit 同一口径） */
+const HANDLE_RADIUS = 5
+const NODE_RADIUS = 6
 
 function lockAngle(v) {
   const len = Math.hypot(v.x, v.y)
@@ -44,28 +47,47 @@ function modifiersOf(input) {
   return { shift: !!m.shift, alt: !!m.alt, ctrl: !!m.ctrl }
 }
 
-function entryOf(selection) {
-  const entries = Array.isArray(selection?.entries) ? selection.entries : []
-  return entries.length === 1 ? entries[0] : null
+function findFeature(project, entry) {
+  const arrays = { road: project?.roads, region: project?.regions, rail: project?.rails }
+  return (arrays[entry?.kind] ?? []).find((feature) => feature && feature.id === entry.id) ?? null
+}
+
+function pointsOfEntry(feature, entry) {
+  if (entry.kind === 'region') {
+    if (entry.hole === undefined || entry.hole === null) {
+      return entry.ring === 0 ? feature.points : feature.pieces?.[entry.ring - 1]
+    }
+    return feature.holes?.[entry.ring]?.[entry.hole]
+  }
+  return feature.points
 }
 
 /**
  * @param {{
  *   ctx: object,
- *   commands: {insertPoint:Function, deleteNode:Function, setHandles:Function,
- *              setNodeType:Function, moveNodes:Function, splitRoad:Function},
- *   getView: () => object, getScene?: () => object|null, onOverlayChange?: () => void,
+ *   commands: {insertPoint:Function, deleteEntries:Function, setHandles:Function,
+ *              setNodeType:Function, simplifyRoad:Function, simplifyBlockedReason?:Function,
+ *              reverseRoad:Function},
+ *   getView: () => object,
+ *   getScene?: () => object|null,
+ *   onOverlayChange?: () => void,
+ *   onRequestMenu?: (payload:{screen:{x:number,y:number}, items:Array<{id:string,label:string,run:Function}>}) => void,
+ *   setHint?: (text:string) => void,
  * }} options
  */
-export function createNodeEditTool(options) {
+export function createNodeEditor(options) {
   const { ctx, commands, getView } = options
   if (!ctx || !commands) throw new Error('[node-edit] 需要 ctx 与 commands（由装配层注入）')
   const onOverlayChange = typeof options.onOverlayChange === 'function' ? options.onOverlayChange : () => {}
+  const onRequestMenu = typeof options.onRequestMenu === 'function' ? options.onRequestMenu : null
+  const setHint = typeof options.setHint === 'function' ? options.setHint : () => {}
 
-  let down = null
+  /** 拖手柄：{entry, side, node, base, other, otherSide, applied, mapping} */
   let drag = null
+  /** 最近一次指针（Shift 边沿算增量） */
   let last = null
-  let hint = ''
+  /** 右键按住：{screen, modifiers, hit, consumed}（A2 要靠它） */
+  let right = null
 
   function state() {
     return ctx.getState()
@@ -76,7 +98,7 @@ export function createNodeEditTool(options) {
   function scene() {
     return typeof options.getScene === 'function' ? options.getScene() : null
   }
-  function hitAt(screen) {
+  function hitSub(screen) {
     const s = state()
     return hitTest(s.project, view(), screen, {
       level: 'sub',
@@ -86,6 +108,14 @@ export function createNodeEditTool(options) {
     }).hit
   }
 
+  /** 选区里**恰好一个节点条目**（手柄只对单选开放，A7 / §13-4b） */
+  function singleNodeEntry() {
+    const entries = state().selection.entries ?? []
+    if (entries.length !== 1) return null
+    return entries[0]?.type === 'node' ? entries[0] : null
+  }
+
+  /** 选区里第一条路（右键菜单 / 插点的目标） */
   function selectedRoadId() {
     const s = state()
     for (const entry of s.selection.entries ?? []) if (entry.kind === 'road') return entry.id
@@ -93,19 +123,24 @@ export function createNodeEditTool(options) {
   }
 
   function reset() {
-    down = null
     drag = null
+    right = null
   }
 
-  /* ── 手柄拖动 ─────────────────────────────────────────── */
+  function busy() {
+    return drag !== null
+  }
 
-  function startHandleDrag(hit, modifiers) {
-    const s = state()
-    const entry = entryOf(s.selection)
-    const target = hit?.entry
-    if (!entry || !target || entry.type !== 'node' || target.type !== 'node') return false
-    if (target.kind !== entry.kind || target.id !== entry.id || target.node !== entry.node) return false
-    const feature = findFeature(s.project, entry)
+  /* ============================================================
+   * 手柄拖动（B2：默认对称**等长**；Alt 只动一侧）
+   * ============================================================ */
+
+  function startHandleDrag(screen, modifiers) {
+    const hit = hitSub(screen)
+    if (hit?.type !== 'handle') return false
+    const entry = singleNodeEntry()
+    if (!entry || !hit.entry || !entriesEqual(entry, hit.entry)) return false
+    const feature = findFeature(state().project, entry)
     if (!feature) return false
     const points = pointsOfEntry(feature, entry)
     const node = getNode(points, entry.node)
@@ -119,13 +154,12 @@ export function createNodeEditTool(options) {
       side,
       node: { x: node.x, y: node.y },
       base,
-      other: side === 'in' ? { x: node.ox, y: node.oy } : { x: node.ix, y: node.iy },
       otherSide: side === 'in' ? 'out' : 'in',
       mapping: { raw: { x: 0, y: 0 }, target: { x: 0, y: 0 }, factor: 1 },
-      applied: { x: base.x, y: base.y },
+      applied: { ...base },
       modifiers,
     }
-    hint = '拖手柄（Alt 只动这一侧 · Ctrl 15° · Shift 精细）'
+    setHint('拖手柄（默认两侧等长 · Alt 只动这一侧 · Ctrl 15° · Shift 精细）')
     onOverlayChange()
     return true
   }
@@ -134,20 +168,20 @@ export function createNodeEditTool(options) {
     if (drag?.kind !== 'handle') return
     const v = view()
     if (!(v.scale > 0)) return
-    const raw = { x: screen.x - down.screen.x, y: screen.y - down.screen.y }
+    const down = drag.downScreen ?? last ?? screen
+    const raw = { x: screen.x - down.x, y: screen.y - down.y }
     const m = drag.mapping
     let delta = { x: m.target.x + m.factor * (raw.x - m.raw.x), y: m.target.y + m.factor * (raw.y - m.raw.y) }
     if (modifiers.ctrl) delta = lockAngle(delta)
     const next = { x: drag.base.x + delta.x / v.scale, y: drag.base.y + delta.y / v.scale }
     const handles = { [drag.side === 'in' ? 'ix' : 'ox']: next.x, [drag.side === 'in' ? 'iy' : 'oy']: next.y }
     if (!modifiers.alt) {
-      // 对称：反向延长，长度保持对侧原长
+      // B2：两侧**等长反向**（不是"反向但保留对侧旧长度"）
       const dx = next.x - drag.node.x
       const dy = next.y - drag.node.y
       const len = Math.hypot(dx, dy)
-      const otherLen = Math.hypot(drag.other.x - drag.node.x, drag.other.y - drag.node.y)
       if (len > 1e-9) {
-        const opposite = { x: drag.node.x - (dx / len) * otherLen, y: drag.node.y - (dy / len) * otherLen }
+        const opposite = { x: drag.node.x - (dx / len) * len, y: drag.node.y - (dy / len) * len }
         handles[drag.otherSide === 'in' ? 'ix' : 'ox'] = opposite.x
         handles[drag.otherSide === 'in' ? 'iy' : 'oy'] = opposite.y
       }
@@ -156,230 +190,314 @@ export function createNodeEditTool(options) {
     drag.applied = next
   }
 
-  /* ── 节点拖动 ─────────────────────────────────────────── */
+  /* ============================================================
+   * 右键 = 点的编辑面
+   * ============================================================ */
 
-  function buildNodeRefs(modifiers) {
+  /**
+   * 光标在选中路上的投影。落点贴着端点（t≈0/1）时返回 `null` ——
+   * 那时候"插点"只会插出一个和端点重合的零长段，没有意义。
+   */
+  function projectionOnSelectedRoad(screen, hintWhenEmpty) {
+    const roadId = selectedRoadId()
     const s = state()
-    const index = indexProject(s.project)
-    const selected = (s.selection.entries ?? []).filter((entry) => entry && entry.type === 'node')
-    const source = selected.length ? selected : down?.hit?.entry?.type === 'node' ? [down.hit.entry] : []
-    const refs = []
-    const seen = new Set()
-    for (const entry of source) {
-      if (index.get(entry.id)?.feature.locked === true) continue
-      const list = !modifiers.alt && entry.kind === 'road' ? sharedNodeGroup(s.project, entry.id, entry.node) : [entry]
-      for (const ref of list) {
-        if (index.get(ref.id)?.feature.locked === true) continue
-        const address = `${ref.kind}:${ref.id}:${ref.ring ?? ''}:${ref.hole ?? ''}:${ref.node}`
-        if (seen.has(address)) continue
-        seen.add(address)
-        refs.push(ref)
-      }
+    const road = (s.project.roads ?? []).find((item) => item.id === roadId)
+    if (!road) {
+      setHint('先选中一条路')
+      return null
     }
-    return refs
+    const near = closestPoint(toScreenPoints(road.points, view()), screen.x, screen.y, { closed: !!road.closed })
+    if (!near) {
+      setHint(hintWhenEmpty)
+      return null
+    }
+    if (near.t <= 1e-3 || near.t >= 1 - 1e-3) {
+      setHint('投影落在端点上（不插点：会得到零长段）')
+      return null
+    }
+    return { roadId, near }
   }
 
-  function startNodeDrag(modifiers) {
-    const entry = down?.hit?.entry
-    if (!entry) return false
-    const refs = buildNodeRefs(modifiers)
-    if (!refs.length) return false
-    ctx.beginTransaction('node')
-    drag = {
-      kind: 'node',
-      entry,
-      refs,
-      mapping: { raw: { x: 0, y: 0 }, target: { x: 0, y: 0 }, factor: 1 },
-      applied: { x: 0, y: 0 },
-      modifiers,
+  function insertAt(screen) {
+    const target = projectionOnSelectedRoad(screen, '光标附近没有这条路的段')
+    if (!target) {
+      onOverlayChange()
+      return
     }
-    hint = '拖节点（默认共享节点一起走 · Alt 只动这条路的这个点）'
+    const { roadId, near } = target
+    ctx.dispatch(commands.insertPoint(roadId, near.from, near.t))
+    setHint(`已插点：${roadId}@s${near.from} t=${near.t.toFixed(2)}`)
+    onOverlayChange()
+  }
+
+  function deleteNearest(screen) {
+    const s = state()
+    let best = null
+    for (const road of s.project.roads ?? []) {
+      if (!road || road.visible === false || road.locked === true) continue
+      const n = nodeCount(road.points)
+      for (let i = 0; i < n; i++) {
+        const p = { x: road.points[i * 7], y: road.points[i * 7 + 1] }
+        const sp = { x: (p.x - view().baseX) * view().scale + view().offsetX, y: (p.y - view().baseY) * view().scale + view().offsetY }
+        const dist = Math.hypot(sp.x - screen.x, sp.y - screen.y)
+        if (dist <= NODE_RADIUS && (!best || dist < best.dist)) best = { road: road.id, node: i, dist }
+      }
+    }
+    if (!best) {
+      setHint('右键+Alt 删点：6px 内没有节点')
+      onOverlayChange()
+      return
+    }
+    ctx.dispatch(commands.deleteEntries([nodeEntry('road', best.road, best.node)], { scope: 'all' }))
+    setHint(`已删点：${best.road}#n${best.node}`)
+    onOverlayChange()
+  }
+
+  /** 右键 6px 内最近的节点（「简化」的目标；与 右键+Alt 同一半径口径） */
+  function nearestNodeOnRoad(road, screen) {
+    const v = view()
+    let best = null
+    const n = nodeCount(road.points)
+    for (let i = 0; i < n; i++) {
+      const sx = (road.points[i * 7] - v.baseX) * v.scale + v.offsetX
+      const sy = (road.points[i * 7 + 1] - v.baseY) * v.scale + v.offsetY
+      const dist = Math.hypot(sx - screen.x, sy - screen.y)
+      if (dist <= NODE_RADIUS && (!best || dist < best.dist)) best = { node: i, dist }
+    }
+    return best
+  }
+
+  /** 右键（无修饰）抬起 → 小菜单（A4）；没选中路就不弹 */
+  function requestMenu(screen) {
+    const roadId = selectedRoadId()
+    if (!roadId || !onRequestMenu) {
+      setHint('右键：先选中一条路（菜单：添加节点 / 简化 / 反转）')
+      onOverlayChange()
+      return
+    }
+    const state0 = state()
+    const road = (state0.project.roads ?? []).find((item) => item.id === roadId)
+    if (!road) return
+    const near = closestPoint(toScreenPoints(road.points, view()), screen.x, screen.y, { closed: !!road.closed })
+    const target = nearestNodeOnRoad(road, screen)
+    const blocked =
+      target && typeof commands.simplifyBlockedReason === 'function'
+        ? commands.simplifyBlockedReason(state0.project, roadId, target.node)
+        : null
+    const items = []
+    if (near && near.t > 1e-3 && near.t < 1 - 1e-3) {
+      items.push({
+        id: 'add-node',
+        label: `添加节点（t=${near.t.toFixed(2)}）`,
+        run: () => {
+          ctx.dispatch(commands.insertPoint(roadId, near.from, near.t))
+          setHint('已添加节点')
+          onOverlayChange()
+        },
+      })
+    }
+    items.push({
+      id: 'simplify',
+      label: !target
+        ? '简化（把光标放在要删的点上）'
+        : blocked
+          ? `简化（#n${target.node} 前后 level 不同 · 拒绝）`
+          : `简化（删掉 #n${target.node}）`,
+      run: () => {
+        if (!target) {
+          setHint('简化：把光标放在要删的那个点上（6px 内）')
+          onOverlayChange()
+          return
+        }
+        if (blocked) {
+          setHint(`简化被拒绝：${roadId}#n${target.node} 前后 level 不同（桥/隧边界）`)
+          onOverlayChange()
+          return
+        }
+        const before = nodeCount(road.points)
+        const next = ctx.dispatch(commands.simplifyRoad(roadId, target.node))
+        if (!next) {
+          setHint('简化没有变化')
+          onOverlayChange()
+          return
+        }
+        const after = (next.roads ?? []).find((item) => item.id === roadId)
+        setHint(
+          after
+            ? `已简化：删掉 ${roadId}#n${target.node}（${before} → ${nodeCount(after.points)} 点${after.closed ? ' · 仍是闭环' : ''}）`
+            : `已简化：删掉 ${roadId}#n${target.node}（不足 2 点，整条路已删除）`,
+        )
+        onOverlayChange()
+      },
+    })
+    items.push({
+      id: 'reverse',
+      label: '反转方向',
+      run: () => {
+        ctx.dispatch(commands.reverseRoad(roadId))
+        setHint('已反转方向')
+        onOverlayChange()
+      },
+    })
+    onRequestMenu({ screen, items })
+    onOverlayChange()
+  }
+
+  /** A2 / A5：切点型（有把手 → 角点；角点 → 平滑） */
+  function toggleNodeType(entry) {
+    const feature = findFeature(state().project, entry)
+    if (!feature) return false
+    const points = pointsOfEntry(feature, entry)
+    const node = getNode(points, entry.node)
+    if (!node) return false
+    const hasHandles =
+      Math.abs(node.ix - node.x) > 1e-9 ||
+      Math.abs(node.iy - node.y) > 1e-9 ||
+      Math.abs(node.ox - node.x) > 1e-9 ||
+      Math.abs(node.oy - node.y) > 1e-9
+    const type = hasHandles ? 'corner' : 'smooth'
+    ctx.setSelection({ level: 'sub', entries: [entry], active: entry })
+    const next = ctx.dispatch(commands.setNodeType(entry.id, entry.node, type))
+    setHint(next ? (type === 'smooth' ? '已切平滑点' : '已切角点') : '本来就是角点（无变化）')
     onOverlayChange()
     return true
   }
 
-  function applyNode(screen, modifiers) {
-    if (drag?.kind !== 'node') return
-    const v = view()
-    if (!(v.scale > 0)) return
-    const raw = { x: screen.x - down.screen.x, y: screen.y - down.screen.y }
-    const m = drag.mapping
-    let target = { x: m.target.x + m.factor * (raw.x - m.raw.x), y: m.target.y + m.factor * (raw.y - m.raw.y) }
-    if (modifiers.ctrl) target = lockAngle(target)
-    const dxPx = target.x - drag.applied.x
-    const dyPx = target.y - drag.applied.y
-    if (Math.abs(dxPx) < 1e-9 && Math.abs(dyPx) < 1e-9) return
-    if (ctx.dispatch(commands.moveNodes(drag.refs, dxPx / v.scale, dyPx / v.scale)) === null) return
-    drag.applied = target
-  }
-
-  /* ── 右键 ─────────────────────────────────────────────── */
-
-  function rightClick(input) {
-    const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
-    const modifiers = modifiersOf(input)
-    const s = state()
-
-    if (modifiers.shift) {
-      const roadId = selectedRoadId()
-      const road = (s.project.roads ?? []).find((item) => item.id === roadId)
-      if (!road) {
-        hint = '右键+Shift 插点：先选中一条路'
-        onOverlayChange()
-        return
-      }
-      const screenPoints = toScreenPoints(road.points, view())
-      const near = closestPoint(screenPoints, screen.x, screen.y, { closed: !!road.closed })
-      if (!near) {
-        hint = '光标附近没有这条路的段'
-        onOverlayChange()
-        return
-      }
-      ctx.dispatch(commands.insertPoint(roadId, near.from, near.t))
-      hint = `已插点：${roadId}@s${near.from} t=${near.t.toFixed(2)}`
+  function applyNodeType(type) {
+    const entry = singleNodeEntry()
+    if (!entry) {
+      setHint('先选中一个节点')
       onOverlayChange()
       return
     }
-
-    if (modifiers.alt) {
-      const hit = hitAt(screen)
-      if (hit?.type === 'node') {
-        ctx.dispatch(commands.deleteNode(hit.entry.id, hit.entry.node))
-        hint = `已删点：${hit.address}`
-      } else {
-        hint = '右键+Alt 删点：6px 内没有节点'
-      }
-      onOverlayChange()
-      return
-    }
-
-    hint = '右键无动作（波次 4 的菜单）'
+    const next = ctx.dispatch(commands.setNodeType(entry.id, entry.node, type))
+    setHint(next ? (type === 'smooth' ? '已切平滑点' : '已切角点') : '没有变化')
     onOverlayChange()
   }
 
-  /* ── 指针 ─────────────────────────────────────────────── */
+  /* ============================================================
+   * 指针
+   * ============================================================ */
 
+  /**
+   * 按下。返回 `true` = 本控制器接管（选择工具不要再处理这次按下）。
+   */
   function pointerDown(input) {
-    if (down) return
-    if (input?.button === 2) {
-      rightClick(input)
-      return
-    }
-    if (input?.button !== undefined && input.button !== 0) return
     const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
     const modifiers = modifiersOf(input)
-    const hit = hitAt(screen)
-    down = { screen, modifiers, hit }
+    const button = input?.button ?? 0
     last = screen
 
-    if (hit?.type === 'handle' && startHandleDrag(hit, modifiers)) return
-    if (hit?.type === 'node') {
-      // 按下即选中（节点编辑工具里"点谁选谁"，不走两级阶梯）
-      const s = state()
-      const selected = s.selection.entries.some((entry) => entriesEqual(entry, hit.entry))
-      if (!selected) {
-        const op = modifiers.shift ? 'add' : modifiers.alt ? 'subtract' : 'replace'
-        ctx.setSelection(applyOperation(op, s.selection, [hit.entry]))
+    if (button === 2) {
+      const hit = hitSub(screen)
+      right = { screen, modifiers, hit, consumed: false }
+      if (modifiers.shift) {
+        right.consumed = true
+        insertAt(screen)
+        return true
       }
-      hint = `节点：${hit.address}`
-      onOverlayChange()
-      return
+      if (modifiers.alt) {
+        right.consumed = true
+        deleteNearest(screen)
+        return true
+      }
+      return true
     }
-    hint = hit?.entry ? `命中：${hit.address}` : '空地'
+
+    if (button !== 0) return false
+
+    // 右键按住 + 左键 = 切点型（A2）
+    // A2 补充（2026-12-04 验收）：**只要组合键里的左键按下来，就吞掉这次右键手势** ——
+    // 否则左键没落准（点到空处 / 点在段上）时 `consumed` 仍是 false，
+    // 松右键会按"普通右击"弹 A4 菜单；两种松键顺序（先松左 / 先松右）都会踩到。
+    if (right && !right.consumed) {
+      right.consumed = true
+      const hit = hitSub(screen)
+      const target = hit?.type === 'node' ? hit.entry : null
+      const selected = singleNodeEntry()
+      const entry = target && selected && entriesEqual(target, selected) ? selected : target
+      if (entry) return toggleNodeType(entry)
+      setHint('组合键这一下没落在节点上（右键手势已作废，不弹菜单）')
+      onOverlayChange()
+      return true
+    }
+
+    // 手柄：子级 + 单选一个点（§6.5）
+    if (singleNodeEntry() && hitSub(screen)?.type === 'handle') {
+      if (startHandleDrag(screen, modifiers)) {
+        drag.downScreen = screen
+        return true
+      }
+    }
+    return false
   }
 
   function pointerMove(input) {
-    if (!down) return
     const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
-    last = screen
     const modifiers = modifiersOf(input)
+    last = screen
     if (drag?.kind === 'handle') {
       applyHandle(screen, modifiers)
       onOverlayChange()
-      return
+      return true
     }
-    if (drag?.kind === 'node') {
-      applyNode(screen, modifiers)
-      onOverlayChange()
-      return
-    }
-    if (down.hit?.type !== 'node') return
-    if (Math.hypot(screen.x - down.screen.x, screen.y - down.screen.y) < DRAG_THRESHOLD) return
-    if (startNodeDrag(down.modifiers)) applyNode(screen, modifiers)
+    return false
   }
 
   function pointerUp(input) {
-    if (!down) return
     const screen = { x: Number(input?.x) || 0, y: Number(input?.y) || 0 }
     const modifiers = modifiersOf(input)
+    const button = input?.button ?? 0
+    last = screen
+
+    if (button === 2) {
+      const held = right
+      right = null
+      if (held && !held.consumed) requestMenu(screen)
+      return true
+    }
+
     if (drag?.kind === 'handle') {
       applyHandle(screen, modifiers)
-      ctx.commitTransaction()
-      hint = '手柄已更新（Ctrl+Z 撤销）'
-    } else if (drag?.kind === 'node') {
-      applyNode(screen, modifiers)
-      ctx.commitTransaction()
-      hint = '节点已移动（Ctrl+Z 撤销）'
-    } else {
-      const s = state()
-      const next = settleClick(s.selection, down.hit, down.modifiers, { subHit: down.hit })
-      ctx.setSelection(next)
-      hint = next.entries.length ? `已选：${next.entries.length} 项` : '已清空选区'
-    }
-    reset()
-    onOverlayChange()
-  }
-
-  /* ── 键盘 ─────────────────────────────────────────────── */
-
-  function applyNodeType(type) {
-    const s = state()
-    const entry = entryOf(s.selection)
-    if (!entry || entry.type !== 'node') {
-      hint = '先选中一个节点'
+      const result = ctx.commitTransaction()
+      setHint(result.committed ? '手柄已更新（Ctrl+Z 撤销）' : '手柄没有变化')
+      drag = null
       onOverlayChange()
-      return
+      return true
     }
-    ctx.dispatch(commands.setNodeType(entry.id, entry.node, type))
-    hint = type === 'smooth' ? '已切平滑点' : '已切角点'
-    onOverlayChange()
+    return false
   }
+
+  /* ============================================================
+   * 键盘（只认 C / S 与拖动中的 Shift）
+   * ============================================================ */
 
   function keyDown(input) {
     const key = String(input?.key ?? '')
-    const modifiers = modifiersOf(input)
     if (key === 'Shift') {
-      if (drag && !input?.repeat) {
-        const raw = { x: (last?.x ?? down?.screen?.x ?? 0) - (down?.screen?.x ?? 0), y: (last?.y ?? down?.screen?.y ?? 0) - (down?.screen?.y ?? 0) }
+      if (drag?.kind === 'handle' && !input?.repeat) {
+        const raw = { x: (last?.x ?? 0) - (drag.downScreen?.x ?? 0), y: (last?.y ?? 0) - (drag.downScreen?.y ?? 0) }
         drag.mapping = { raw, target: { ...drag.applied }, factor: PRECISION_FACTOR }
-        hint = '精细 0.2×'
+        setHint('精细 0.2×')
         onOverlayChange()
         return true
       }
       return false
     }
-    if (key === 'Escape') {
-      if (drag?.kind === 'handle' || drag?.kind === 'node') ctx.rollbackTransaction()
-      reset()
-      hint = 'Esc：已取消'
+    if (key === 'Escape' && right) {
+      // Esc：这次右键手势作废（不弹菜单，也不切点型）
+      right = null
       onOverlayChange()
       return true
     }
-    if (modifiers.ctrl && key.toLowerCase() === 'a') {
-      ctx.setSelection(raiseToFeatures(state().selection))
+    if (drag?.kind === 'handle' && key === 'Escape') {
+      ctx.rollbackTransaction()
+      drag = null
+      setHint('Esc：已取消手柄拖动')
       onOverlayChange()
       return true
     }
-    if (modifiers.ctrl && key.toLowerCase() === 'z') {
-      ctx.undo()
-      onOverlayChange()
-      return true
-    }
-    if (modifiers.ctrl && key.toLowerCase() === 'y') {
-      ctx.redo()
-      onOverlayChange()
-      return true
-    }
+    if (drag) return false
     if (key === 'c' || key === 'C') {
       applyNodeType('corner')
       return true
@@ -388,49 +506,26 @@ export function createNodeEditTool(options) {
       applyNodeType('smooth')
       return true
     }
-    if (key === 'Delete' || key === 'Backspace') {
-      const s = state()
-      const entry = entryOf(s.selection)
-      if (entry?.type === 'node') {
-        ctx.dispatch(commands.deleteNode(entry.id, entry.node))
-        hint = '已删点（Ctrl+Z 撤销）'
-      } else if (entry?.type === 'segment') {
-        ctx.dispatch(commands.splitRoad(entry.id, entry.seg))
-        hint = '已按段拆分（Ctrl+Z 撤销）'
-      } else {
-        hint = '选中点或段后再删'
-      }
-      onOverlayChange()
-      return true
-    }
-    if (key === 'Tab') {
-      const on = ctx.toggleSnap()
-      hint = `吸附 ${on ? '开' : '关'}`
-      onOverlayChange()
-      return true
-    }
     return false
   }
 
   function keyUp(input) {
-    if (String(input?.key) === 'Shift' && drag) {
-      const raw = { x: (last?.x ?? 0) - (down?.screen?.x ?? 0), y: (last?.y ?? 0) - (down?.screen?.y ?? 0) }
+    if (String(input?.key) === 'Shift' && drag?.kind === 'handle') {
+      const raw = { x: (last?.x ?? 0) - (drag.downScreen?.x ?? 0), y: (last?.y ?? 0) - (drag.downScreen?.y ?? 0) }
       drag.mapping = { raw, target: { ...drag.applied }, factor: 1 }
-      hint = '精细结束'
+      setHint('精细结束')
       onOverlayChange()
       return true
     }
     return false
   }
 
-  function activate() {
-    reset()
-    hint = '节点编辑：拖手柄 / 拖节点（Alt 只动这个点）· 右键+Shift 插点 · 右键+Alt 删点 · C/S 切点型'
-    onOverlayChange()
-  }
+  /* ============================================================
+   * 对外
+   * ============================================================ */
 
-  function deactivate() {
-    if (drag?.kind === 'handle' || drag?.kind === 'node') ctx.rollbackTransaction()
+  function cancel() {
+    if (drag?.kind === 'handle') ctx.rollbackTransaction()
     reset()
   }
 
@@ -439,60 +534,17 @@ export function createNodeEditTool(options) {
     return handleDecorations(s.project, s.selection, view())
   }
 
-  function status() {
-    return {
-      hint,
-      cursor: drag?.kind === 'handle' || drag?.kind === 'node' ? 'grabbing' : down?.hit?.type === 'node' ? 'move' : 'default',
-      gesture: drag?.kind ?? null,
-    }
-  }
-
   return {
-    id: 'node-edit',
-    activate,
-    deactivate,
     pointerDown,
     pointerMove,
     pointerUp,
     keyDown,
     keyUp,
+    cancel,
     overlay,
-    status,
-    cancel: deactivate,
+    busy,
+    reset,
+    rightHeld: () => !!right,
+    hoverRadius: { handle: HANDLE_RADIUS, node: NODE_RADIUS },
   }
-}
-
-/* ── 小工具 ─────────────────────────────────────────────── */
-
-function findFeature(project, entry) {
-  const arrays = { road: project?.roads, region: project?.regions, rail: project?.rails }
-  return (arrays[entry.kind] ?? []).find((feature) => feature && feature.id === entry.id) ?? null
-}
-
-/** 区域要区分块 / 洞；道路 / 铁路就是 points */
-function pointsOfEntry(feature, entry) {
-  if (entry.kind === 'region') {
-    if (entry.hole === undefined || entry.hole === null) {
-      return entry.ring === 0 ? feature.points : feature.pieces?.[entry.ring - 1]
-    }
-    return feature.holes?.[entry.ring]?.[entry.hole]
-  }
-  return feature.points
-}
-
-function toScreenPoints(points, view) {
-  const n = nodeCount(points)
-  const out = new Array(n * 7)
-  for (let i = 0; i < n; i++) {
-    const b = i * 7
-    for (let k = 0; k < 7; k++) {
-      if (k === 2) {
-        out[b + 2] = points[b + 2]
-        continue
-      }
-      const isX = k === 0 || k === 3 || k === 5
-      out[b + k] = (points[b + k] - (isX ? view.baseX : view.baseY)) * view.scale + (isX ? view.offsetX : view.offsetY)
-    }
-  }
-  return out
 }

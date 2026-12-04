@@ -2,8 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { createView } from '../../src/l0-geom/view.js'
 import { createStore } from '../../src/l5-store/index.js'
 import { createSelectTool } from '../../src/l4-tools/select.js'
-import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand } from '../../src/l5-commands/common.js'
-import { featureEntry, segmentEntry } from '../../src/l4-hit/selection.js'
+import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand, moveSegmentsCommand } from '../../src/l5-commands/common.js'
+import { deleteEntriesCommand } from '../../src/l5-commands/road-delete.js'
+import { mergeRoadsCommand, reverseRoadCommand, simplifyRoadCommand, splitAtSegmentsCommand } from '../../src/l5-commands/road.js'
+import { deleteNodeCommand, insertPointCommand, setNodeHandlesCommand, setNodeTypeCommand } from '../../src/l5-commands/road-nodes.js'
+import { dropJunctionMemberCommand } from '../../src/l5-commands/junction.js'
+import { dematerializeCommand, materializeCommand } from '../../src/l5-commands/virtual.js'
+import { featureEntry, nodeEntry, segmentEntry } from '../../src/l4-hit/selection.js'
+import { closestPoint } from '../../src/l0-geom/bezier.js'
 
 /**
  * E-3 选择工具测试（规范 §0.1 / §0.2 / §3 / §5 / §6 / §7 / §8）
@@ -48,7 +54,7 @@ function makeProject(over = {}) {
     version: 4,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
-    roads: [
+    roads: over.roads ?? [
       makeRoad('road_1', [n(0, 0), n(2, 0)]),
       makeRoad('road_2', [n(0, 1), n(2, 1)], { locked: over.lockRoad2 === true }),
       makeRoad('road_3', [n(0, 0), n(0, -1)]),
@@ -69,11 +75,30 @@ function setup(over = {}) {
   const store = createStore({ project, storage: null })
   const view = { ...VIEW }
   const scene = {
-    items: [{ key: 'surface:road_1:0' }, { key: 'surface:road_2:0' }, { key: 'surface:road_3:0' }],
+    items: project.roads.map((r) => ({ key: `surface:${r.id}:0` })),
   }
   const tool = createSelectTool({
     ctx: store,
-    commands: { moveFeatures: moveFeaturesCommand, moveNodes: moveNodesCommand, deleteFeatures: deleteFeaturesCommand },
+    commands: {
+      moveFeatures: moveFeaturesCommand,
+      moveNodes: moveNodesCommand,
+      moveSegments: moveSegmentsCommand,
+      deleteFeatures: deleteFeaturesCommand,
+      deleteEntries: deleteEntriesCommand,
+      mergeRoads: mergeRoadsCommand,
+      reverseRoad: reverseRoadCommand,
+      splitSegments: splitAtSegmentsCommand,
+      simplifyRoad: simplifyRoadCommand,
+      insertPoint: insertPointCommand,
+      deleteNode: deleteNodeCommand,
+      setHandles: setNodeHandlesCommand,
+      setNodeType: setNodeTypeCommand,
+      detachJunction: dropJunctionMemberCommand,
+      materialize: materializeCommand,
+      materializeAll: () => ({ id: 'noop', apply: (project) => project }),
+      dematerialize: dematerializeCommand,
+      dematerializeAll: () => ({ id: 'noop', apply: (project) => project }),
+    },
     getView: () => view,
     getScene: () => scene,
     boxLimit: over.boxLimit,
@@ -293,19 +318,19 @@ describe('拖动（§0.2 4px / §6.1 事务 / §6.3 精细 / §5 Ctrl 15°）', 
  * 框选
  * ============================================================ */
 
-describe('框选（§7：Ctrl 入口 / 4 档 / 上限 / 粒度复位）', () => {
-  it('Ctrl 拖动 → 框住 road_1；粒度复位到 feature', () => {
+describe('框选（§7：Ctrl 入口 / 4 档 / 上限；2026-12-04 起产出点 / 段）', () => {
+  it('Ctrl 拖动 → 框住 road_1 的那一段（粒度留在 sub）', () => {
     const { store, tool } = setup()
     tool.pointerDown({ x: 50, y: -20, modifiers: { ctrl: true } })
     tool.pointerMove({ x: 250, y: 20, modifiers: { ctrl: true } })
     expect(tool.status().gesture).toBe('box')
     tool.pointerUp({ x: 250, y: 20, modifiers: { ctrl: true } })
 
-    expect(store.getState().selection.level).toBe('feature')
-    expect(ids(store)).toEqual(['road_1'])
+    expect(store.getState().selection.level).toBe('sub')
+    expect(store.getState().selection.entries).toEqual([segmentEntry('road', 'road_1', 0)])
   })
 
-  it('Ctrl+Shift 框选 = 并（保留原选区）', () => {
+  it('Ctrl+Shift 框选 = 并（原有整条路会被展开成它的点 / 段）', () => {
     const { store, tool } = setup()
     click(tool, 100, 0)
 
@@ -313,7 +338,10 @@ describe('框选（§7：Ctrl 入口 / 4 档 / 上限 / 粒度复位）', () => 
     tool.pointerMove({ x: 250, y: 220, modifiers: { ctrl: true, shift: true } })
     tool.pointerUp({ x: 250, y: 220, modifiers: { ctrl: true, shift: true } })
 
-    expect(ids(store)).toEqual(['road_1', 'road_2'])
+    const idsSet = [...new Set(ids(store))].sort()
+    expect(idsSet).toEqual(['road_1', 'road_2'])
+    expect(store.getState().selection.level).toBe('sub')
+    expect(store.getState().selection.entries.some((entry) => entry.id === 'road_2' && entry.type === 'segment')).toBe(true)
   })
 
   it('超过上限 → 拒绝，选区不变', () => {
@@ -332,7 +360,7 @@ describe('框选（§7：Ctrl 入口 / 4 档 / 上限 / 粒度复位）', () => 
  * ============================================================ */
 
 describe('删除与吸附开关（§8 / §10.0）', () => {
-  it('Delete 删要素（可撤销）；子级 Delete 提示 E-4', () => {
+  it('Delete 删要素（可撤销）；子级 Delete 直接生效（A3）', () => {
     const { store, tool } = setup()
     click(tool, 100, 0)
     tool.keyDown({ key: 'Delete', modifiers: {} })
@@ -343,19 +371,246 @@ describe('删除与吸附开关（§8 / §10.0）', () => {
     store.undo()
     expect(store.getState().project.roads.map((road) => road.id)).toEqual(['road_1', 'road_2', 'road_3'])
 
-    click(tool, 100, 0)
-    click(tool, 100, 0) // 子级
+    // 子级选中 road_1 的段 → Del 直接拆分（不再提示"回要素级"）
+    store.setSelection({ level: 'sub', entries: [segmentEntry('road', 'road_1', 0)], active: segmentEntry('road', 'road_1', 0) })
     tool.keyDown({ key: 'Delete', modifiers: {} })
-    expect(store.getState().project.roads).toHaveLength(3)
-    expect(tool.status().hint).toContain('E-4')
+    expect(tool.status().hint).not.toContain('E-4')
   })
 
-  it('Tab 切换吸附（默认开）', () => {
+  it('Tab 是**按住**关吸附、松开恢复（B-2）', () => {
     const { store, tool } = setup()
     expect(store.getState().snap).toBe(true)
     tool.keyDown({ key: 'Tab', modifiers: {} })
     expect(store.getState().snap).toBe(false)
-    tool.keyDown({ key: 'Tab', modifiers: {} })
+    tool.keyDown({ key: 'Tab', modifiers: {}, repeat: true })
+    expect(store.getState().snap).toBe(false)
+    tool.keyUp({ key: 'Tab', modifiers: {} })
     expect(store.getState().snap).toBe(true)
+  })
+})
+
+/* ============================================================
+ * 拖节点 + Ctrl：从"上一个点"放射的 15° 直线（2026-12-04 用户口径）
+ * ============================================================ */
+
+describe('拖节点 + Ctrl：落点投影到"上一个点"的 15° 射线', () => {
+  const selectNode = (store, id, node) => {
+    const entry = nodeEntry('road', id, node)
+    store.setSelection({ level: 'sub', entries: [entry], active: entry })
+    return entry
+  }
+
+  it('斜着拖 → 点落在水平射线上（不是只锁位移方向）', () => {
+    const { store, tool } = setup()
+    selectNode(store, 'road_1', 1) // (2,0)，上一个点 = (0,0)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 500, y: 60, modifiers: { ctrl: true } }) // 目标 (2.5, 0.3)
+    const pts = roadOf(store, 'road_1').points
+    expect(pts[7]).toBeCloseTo(2.5, 9)
+    expect(pts[8]).toBeCloseTo(0, 9) // 投到 y = 0 的射线上
+    tool.pointerUp({ x: 500, y: 60, modifiers: { ctrl: true } })
+    expect(store.storeStats().history.steps).toBe(1)
+  })
+
+  it('不按 Ctrl 时不受约束（同一手势落 0.3）', () => {
+    const { store, tool } = setup()
+    selectNode(store, 'road_1', 1)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 500, y: 60, modifiers: {} })
+    const pts = roadOf(store, 'road_1').points
+    expect(pts[7]).toBeCloseTo(2.5, 9)
+    expect(pts[8]).toBeCloseTo(0.3, 9)
+  })
+
+  it('按住 Ctrl：overlay 出现 24 条射线，原点 = 上一个点（0,0）', () => {
+    const { store, tool } = setup()
+    selectNode(store, 'road_1', 1)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 500, y: 60, modifiers: { ctrl: true } })
+    tool.keyDown({ key: 'Control', modifiers: { ctrl: true } })
+    const rays = tool.overlay().filter((item) => String(item.key).startsWith('deco:ray:'))
+    expect(rays).toHaveLength(24)
+    expect(rays[0].geometry.points[0]).toBeCloseTo(0, 9)
+    expect(rays[0].geometry.points[1]).toBeCloseTo(0, 9)
+    tool.keyUp({ key: 'Control', modifiers: {} })
+    expect(tool.overlay().filter((item) => String(item.key).startsWith('deco:ray:'))).toHaveLength(0)
+  })
+
+  it('松手前先松开 Ctrl：落点不跳回未约束位置', () => {
+    const { store, tool } = setup()
+    selectNode(store, 'road_1', 1)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 500, y: 60, modifiers: { ctrl: true } })
+    expect(roadOf(store, 'road_1').points[8]).toBeCloseTo(0, 9)
+    tool.keyUp({ key: 'Control', modifiers: {} })
+    tool.pointerUp({ x: 500, y: 60, modifiers: {} }) // 先松 Ctrl 再松鼠标
+    const pts = roadOf(store, 'road_1').points
+    expect(pts[7]).toBeCloseTo(2.5, 9)
+    expect(pts[8]).toBeCloseTo(0, 9)
+  })
+
+  it('吸附标记跟着光标走（沿同一条线段移动 → 坐标刷新，不停在第一次命中点）', () => {
+    const { tool } = setup()
+    tool.pointerMove({ x: 100, y: 3, modifiers: {} })
+    const a = tool.status().snap
+    expect(a?.type).toBe('segment')
+    tool.pointerMove({ x: 140, y: 3, modifiers: {} })
+    const b = tool.status().snap
+    expect(b?.type).toBe('segment')
+    expect(Math.abs((b?.x ?? 0) - (a?.x ?? 0))).toBeGreaterThan(0.05)
+    expect(Number(b?.dist)).toBeCloseTo(Number(a?.dist), 6)
+  })
+
+  it('垂直离开线段：投影点不动，但 d 要跟着刷新（不停在第一次的距离）', () => {
+    const { tool } = setup()
+    tool.pointerMove({ x: 100, y: 3, modifiers: {} })
+    expect(Number(tool.status().snap?.dist)).toBeCloseTo(3, 6)
+    tool.pointerMove({ x: 100, y: 9, modifiers: {} })
+    expect(Number(tool.status().snap?.dist)).toBeCloseTo(9, 6)
+  })
+
+  it('整条路平移（要素级）+ Ctrl 仍按位移方向固定（不变）', () => {
+    const { store, tool } = setup()
+    store.setSelection({ level: 'feature', entries: [featureEntry('road', 'road_1')], active: featureEntry('road', 'road_1') })
+    tool.pointerDown({ x: 100, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 110, y: 10, modifiers: { ctrl: true } })
+    const pts = roadOf(store, 'road_1').points
+    expect(pts[0]).toBeCloseTo(0.05, 9)
+    expect(pts[1]).toBeCloseTo(0.05, 9)
+  })
+})
+
+/* ============================================================
+ * 吸附"侦测头"只有开口路的自由端点（2026-12-04 用户口径）
+ * ============================================================ */
+
+describe('吸附侦测头 = 开口路的自由端点', () => {
+  const selectNode = (store, id, node) => {
+    const entry = nodeEntry('road', id, node)
+    store.setSelection({ level: 'sub', entries: [entry], active: entry })
+  }
+
+  it('拖**内部节点**：不吸线段（只吸端点）', () => {
+    const roads = [
+      makeRoad('road_1', [n(0, 0), n(2, 0), n(4, 0)]), // #1 = (2,0) 是内部点
+      makeRoad('road_2', [n(0.4, 0.05), n(4, 0.05)]), // 线段在 10px 处，两端点都远
+    ]
+    const { store, tool } = setup({ roads })
+    selectNode(store, 'road_1', 1)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 400, y: 6, modifiers: {} }) // 世界 (2,0.03)
+    tool.pointerUp({ x: 400, y: 6, modifiers: {} })
+    const pts = roadOf(store, 'road_1').points
+    expect(pts[8]).toBeCloseTo(0.03, 9) // 没被吸到 0.05
+    expect(tool.status().lastDrag?.snap ?? null).toBe(null)
+  })
+
+  it('拖**内部节点**去找**端点**：允许（逆向连接）', () => {
+    const roads = [
+      makeRoad('road_1', [n(0, 0), n(2, 0), n(4, 0)]),
+      makeRoad('road_2', [n(2, 0.05), n(3, 2)]), // 端点 (2,0.05) 距内部点 10px
+    ]
+    const { store, tool } = setup({ roads })
+    selectNode(store, 'road_1', 1)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 400, y: 6, modifiers: {} })
+    tool.pointerUp({ x: 400, y: 6, modifiers: {} })
+    expect(roadOf(store, 'road_1').points[8]).toBeCloseTo(0.05, 9)
+  })
+
+  it('拖**环线节点**：不吸线段（只吸端点）', () => {
+    const ring = makeRoad('ring', [n(0, 0), n(1, 0), n(1, 1), n(0, 1)])
+    ring.closed = true
+    // road_x 的线段在 10px 处，但两个端点都远 → 环线节点不该吸线段
+    const roads = [ring, makeRoad('road_x', [n(0.4, 1.05), n(3, 1.05)])]
+    const { store, tool } = setup({ roads })
+    selectNode(store, 'ring', 2) // (1,1)
+    tool.pointerDown({ x: 200, y: 200, modifiers: {} })
+    tool.pointerMove({ x: 200, y: 206, modifiers: {} }) // 世界 (1,1.03)
+    tool.pointerUp({ x: 200, y: 206, modifiers: {} })
+    const pts = roadOf(store, 'ring').points
+    expect(pts[2 * 7 + 1]).toBeCloseTo(1.03, 9)
+    expect(tool.status().lastDrag?.snap ?? null).toBe(null)
+  })
+
+  it('拖**环线节点**去找**端点**：允许（逆向连接）', () => {
+    const ring = makeRoad('ring', [n(0, 0), n(1, 0), n(1, 1), n(0, 1)])
+    ring.closed = true
+    const roads = [ring, makeRoad('road_x', [n(1, 1.05), n(-2, 2)])] // 端点 (1,1.05) 距环线节点 10px
+    const { store, tool } = setup({ roads })
+    selectNode(store, 'ring', 2)
+    tool.pointerDown({ x: 200, y: 200, modifiers: {} })
+    tool.pointerMove({ x: 200, y: 206, modifiers: {} })
+    tool.pointerUp({ x: 200, y: 206, modifiers: {} })
+    const pts = roadOf(store, 'ring').points
+    expect(pts[2 * 7 + 1]).toBeCloseTo(1.05, 9) // 吸到 road_x 的端点
+    expect(tool.status().lastDrag?.snap?.road).toBe('road_x')
+  })
+
+  it('拖**端点**：照常吸附（对照）', () => {
+    const roads = [
+      makeRoad('road_1', [n(0, 0), n(2, 0)]),
+      makeRoad('road_2', [n(2, 0.05), n(2, 2)]), // 端点 (2,0.05)
+    ]
+    const { store, tool } = setup({ roads })
+    selectNode(store, 'road_1', 1)
+    tool.pointerDown({ x: 400, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 400, y: 6, modifiers: {} })
+    tool.pointerUp({ x: 400, y: 6, modifiers: {} })
+    const pts = roadOf(store, 'road_1').points
+    expect(pts[8]).toBeCloseTo(0.05, 9) // 吸到 road_2 的端点
+  })
+
+  it('拖动中按 Tab：立即关吸附，松开恢复（手势不中断）', () => {
+    const { store, tool } = setup()
+    store.setSelection({ level: 'feature', entries: [featureEntry('road', 'road_1')], active: featureEntry('road', 'road_1') })
+    tool.pointerDown({ x: 100, y: 0, modifiers: {} })
+    tool.pointerMove({ x: 140, y: 0, modifiers: {} }) // 拖动已开始
+    expect(tool.status().gesture).toBe('move')
+    expect(store.getState().snap).toBe(true)
+    tool.keyDown({ key: 'Tab', modifiers: {} })
+    expect(store.getState().snap).toBe(false)
+    tool.keyUp({ key: 'Tab', modifiers: {} })
+    expect(store.getState().snap).toBe(true)
+    tool.pointerUp({ x: 140, y: 0, modifiers: {} })
+    expect(tool.status().gesture).toBe(null)
+  })
+
+  it('拖动**整条环线**：端点捕获环线**线上任意一点**（逆向）', () => {
+    const ring = makeRoad('ring', [n(0, 0), n(2, 0), n(2, 2), n(0, 2)])
+    ring.closed = true
+    const roads = [ring, makeRoad('stub', [n(2.05, 0.02), n(3, 1)])] // 死路端点 (2.05,0.02)
+    const { store, tool } = setup({ roads })
+    store.setSelection({ level: 'feature', entries: [featureEntry('road', 'ring')], active: featureEntry('road', 'ring') })
+    tool.pointerDown({ x: 100, y: 0, modifiers: {} }) // (0.5,0) 在环线上
+    tool.pointerMove({ x: 116, y: 2, modifiers: {} }) // 位移 (0.08,0.01)
+    tool.pointerUp({ x: 116, y: 2, modifiers: {} })
+    const pts = roadOf(store, 'ring').points
+    // 端点被"线上最近点"捕获：stub 端点应落在环线路径上（不要求是环线节点）
+    const near = closestPoint(pts, 2.05, 0.02, { closed: true })
+    expect(near.dist).toBeLessThan(1e-6)
+    expect(roadOf(store, 'ring').closed).toBe(true)
+  })
+})
+
+
+describe('Ctrl+Alt：拆分选中的连续线段', () => {
+  it('选中一段 → 拆成三条路（起点侧保留原 id）', () => {
+    const roads = [makeRoad('road_1', [n(0, 0), n(2, 0), n(4, 0), n(6, 0)])]
+    const { store, tool } = setup({ roads })
+    const entry = segmentEntry('road', 'road_1', 1)
+    store.setSelection({ level: 'sub', entries: [entry], active: entry })
+    tool.keyDown({ key: 'Control', modifiers: { ctrl: true } })
+    tool.keyDown({ key: 'Alt', modifiers: { ctrl: true, alt: true } })
+    const out = store.getState().project.roads
+    expect(out).toHaveLength(3)
+    expect(out[0].id).toBe('road_1')
+    expect(tool.status().hint).toContain('已拆分')
+    // 拆完选区**留在被切的那一段**（现在是新的一段路），不飘到别的段
+    const sel = store.getState().selection
+    expect(sel.entries).toHaveLength(1)
+    expect(sel.entries[0].type).toBe('segment')
+    expect(sel.entries[0].id).toBe(out[1].id)
+    expect(sel.entries[0].seg).toBe(0)
   })
 })

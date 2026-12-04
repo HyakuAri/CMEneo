@@ -65,6 +65,18 @@ export function ringNodeEntry(kind, id, ring, node, hole = null) {
 }
 
 /**
+ * 虚拟节点条目（规范 §6.8）：同 level 交点在**某一条路**上的派生点，绑定这条路的 `t`。
+ * 它不在 `Project` 里、不可删；`X` 才把它变成真实节点（D22）。
+ * @param {string} kind @param {string} id @param {number} t 0..1（段内参数）
+ * @param {number} [seg] 段下标（可选，只为显示/调试）
+ */
+export function virtualEntry(kind, id, t, seg) {
+  const entry = { kind, id, type: 'virtual', t: Number(t) }
+  if (Number.isInteger(seg)) entry.seg = seg
+  return entry
+}
+
+/**
  * 条目 → 地址串。
  * @param {object} entry
  * @returns {string}
@@ -76,6 +88,7 @@ export function formatAddress(entry) {
   if (!kind || !id) return ''
   let out = `${kind}:${id}`
   if (entry.type === 'segment') out += `@s${entry.seg}`
+  if (entry.type === 'virtual') out += `@v${Number(entry.t ?? 0).toFixed(6)}`
   if (entry.type === 'ring' || entry.ring !== undefined) {
     out += `@k${entry.ring}`
     if (entry.hole !== undefined && entry.hole !== null) out += `h${entry.hole}`
@@ -84,7 +97,7 @@ export function formatAddress(entry) {
   return out
 }
 
-const ADDRESS_RE = /^([a-z]+):([A-Za-z0-9_]+)(?:@s(\d+)|@k(\d+)(?:h(\d+))?)?(?:#n(\d+))?$/
+const ADDRESS_RE = /^([a-z]+):([A-Za-z0-9_]+)(?:@s(\d+)|@v(\d+(?:\.\d+)?)|@k(\d+)(?:h(\d+))?)?(?:#n(\d+))?$/
 
 /**
  * 地址串 → 条目；不合法返回 `null`（不抛错，不变量 6）。
@@ -97,9 +110,10 @@ export function parseAddress(address) {
   const kind = m[1]
   const id = m[2]
   if (m[3] !== undefined) return segmentEntry(kind, id, Number(m[3]))
-  const ring = m[4] !== undefined ? Number(m[4]) : null
-  const hole = m[5] !== undefined ? Number(m[5]) : null
-  const node = m[6] !== undefined ? Number(m[6]) : null
+  if (m[4] !== undefined) return virtualEntry(kind, id, Number(m[4]))
+  const ring = m[5] !== undefined ? Number(m[5]) : null
+  const hole = m[6] !== undefined ? Number(m[6]) : null
+  const node = m[7] !== undefined ? Number(m[7]) : null
   if (node !== null && ring !== null) return ringNodeEntry(kind, id, ring, node, hole)
   if (node !== null) return nodeEntry(kind, id, node)
   if (ring !== null) return ringEntry(kind, id, ring, hole)

@@ -15,6 +15,9 @@ import { getNode, nodeCount } from '../l0-model/nodes.js'
 
 const SELECT_COLOR = '#1B8DFF'
 const SELECT_SOFT = 'rgba(27,141,255,0.45)'
+/** 框选"待选"色（松手前）：与吸附标记同色系，避免和已选中的蓝混淆 */
+const PENDING_COLOR = '#FF8A00'
+const PENDING_SOFT = 'rgba(255,138,0,0.45)'
 const BOX_COLOR = '#2F80ED'
 const BOX_FILL = 'rgba(47,128,237,0.08)'
 const WHITE = '#FFFFFF'
@@ -156,44 +159,102 @@ function findFeature(project, kind, id) {
   return list.find((feature) => feature && feature.id === id) || null
 }
 
-function subDecoration(project, entry, view) {
+/**
+ * 子级条目 → 一个 DrawItem。
+ * `tone = 'pending'` 时换成"待选"色（框选拖动中），key 也带 `pending:` 前缀，
+ * 这样"待选"和"已选中"能同时画在同一帧里（F 检验时一眼分开）。
+ */
+function subDecoration(project, entry, view, tone = 'select') {
   const feature = findFeature(project, entry.kind, entry.id)
   if (!feature) return null
   const scale = view.scale > 0 ? view.scale : 1
   const address = `${entry.kind}:${entry.id}`
+  const pending = tone === 'pending'
+  const prefix = pending ? 'deco:pending:' : 'deco:'
+  const strong = pending ? PENDING_COLOR : SELECT_COLOR
+  const soft = pending ? PENDING_SOFT : SELECT_SOFT
 
   if (entry.type === 'node') {
     const points = entry.kind === 'region' ? ringPointsOf(feature, entry.ring, entry.hole) : feature.points
     const node = nodeOf(points, entry.node)
     if (!node) return null
-    const radius = 5 / scale
-    return deco(`deco:${address}@node${entry.node}`, 'area', {
+    const radius = (pending ? 4 : 5) / scale
+    return deco(`${prefix}${address}@node${entry.node}`, 'area', {
       type: 'polygon',
       points: circles(node.x, node.y, radius, 12),
       closed: true,
-    }, { fill: SELECT_COLOR, stroke: WHITE, width: 1.5 })
+    }, { fill: pending ? 'none' : strong, stroke: pending ? strong : WHITE, width: 1.5 })
   }
 
   if (entry.type === 'segment') {
     const points = segmentPoints(feature.points, entry.seg)
     if (!points) return null
-    return deco(`deco:${address}@s${entry.seg}`, 'casing', {
+    return deco(`${prefix}${address}@s${entry.seg}`, 'casing', {
       type: 'bezier',
       points,
       closed: false,
-    }, { stroke: SELECT_SOFT, width: 7, opacity: 0.9 })
+    }, { stroke: soft, width: pending ? 5 : 7, opacity: 0.9, dash: pending ? [5, 3] : null })
   }
 
   if (entry.type === 'ring') {
     const points = ringPointsOf(feature, entry.ring, entry.hole)
     if (!Array.isArray(points)) return null
-    return deco(`deco:${address}@k${entry.ring}h${entry.hole ?? ''}`, 'area', {
+    return deco(`${prefix}${address}@k${entry.ring}h${entry.hole ?? ''}`, 'area', {
       type: 'polygon',
       points,
       closed: true,
-    }, { fill: 'none', stroke: SELECT_COLOR, width: 3 })
+    }, { fill: 'none', stroke: strong, width: 3 })
   }
   return null
+}
+
+/**
+ * 框选拖动中的"待选"高亮（2026-12-04 验收：待选用另一个颜色，松手才变蓝）。
+ * @param {object} project @param {object[]} entries 候选（线段 / 点）
+ * @param {object} view
+ * @returns {object[]}
+ */
+export function pendingDecorations(project, entries, view) {
+  const out = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry || !entry.id) continue
+    const item = subDecoration(project, entry, view, 'pending')
+    if (item) out.push(item)
+  }
+  return out
+}
+
+/** 要素级选中一条路 / 铁路 → 把它**所有的段和点**都画出来（不是只描一条线） */
+function roadFeatureDecorations(project, entry, view) {
+  const feature = findFeature(project, entry.kind, entry.id)
+  if (!feature || !Array.isArray(feature.points)) return []
+  const scale = view.scale > 0 ? view.scale : 1
+  const n = nodeCount(feature.points)
+  const out = []
+  const segCount = feature.closed ? n : n - 1
+  for (let s = 0; s < segCount; s++) {
+    const points = segmentPoints(feature.points, s)
+    if (!points) continue
+    out.push(
+      deco(`deco:${entry.kind}:${entry.id}@s${s}`, 'casing', {
+        type: 'bezier',
+        points,
+        closed: false,
+      }, { stroke: SELECT_SOFT, width: 6, opacity: 0.9 }),
+    )
+  }
+  for (let i = 0; i < n; i++) {
+    const node = getNode(feature.points, i)
+    if (!node) continue
+    out.push(
+      deco(`deco:${entry.kind}:${entry.id}@node${i}`, 'area', {
+        type: 'polygon',
+        points: circles(node.x, node.y, 3.5 / scale, 10),
+        closed: true,
+      }, { fill: SELECT_COLOR, stroke: WHITE, width: 1 }),
+    )
+  }
+  return out
 }
 
 /* ============================================================
@@ -214,6 +275,11 @@ export function selectionDecorations(project, selection, view) {
     if (entry.type !== 'feature') {
       const item = subDecoration(project, entry, view)
       if (item) out.push(item)
+      continue
+    }
+    // 选中整条路（要素级）→ 把它的**所有段 + 所有点**都画出来（2026-12-04 验收）
+    if (entry.kind === 'road' || entry.kind === 'rail') {
+      out.push(...roadFeatureDecorations(project || {}, entry, view))
       continue
     }
     const feature = findFeature(project || {}, entry.kind, entry.id)
@@ -260,14 +326,6 @@ export function boxDecoration(rect, view) {
 
 const nodeFrom = (p) => [p.x, p.y, 0, p.x, p.y, p.x, p.y]
 
-function singleNodeEntry(selection) {
-  if (!selection || selection.level !== 'sub') return null
-  const entries = Array.isArray(selection.entries) ? selection.entries : []
-  if (entries.length !== 1) return null
-  const entry = entries[0]
-  return entry && entry.type === 'node' ? entry : null
-}
-
 function featureOf(project, entry) {
   const arrays = { road: project?.roads, region: project?.regions, rail: project?.rails }
   return (arrays[entry.kind] ?? []).find((feature) => feature && feature.id === entry.id) ?? null
@@ -283,21 +341,7 @@ function pointsOfEntry(feature, entry) {
   return feature.points
 }
 
-/**
- * 选中单个节点时的两个手柄（5 px 圆 + 连接线）。手柄 = 自身坐标（角点）时不画。
- * @param {object} project @param {object} selection @param {object} view
- * @returns {object[]}
- */
-export function handleDecorations(project, selection, view) {
-  const entry = singleNodeEntry(selection)
-  if (!entry || !project) return []
-  const feature = featureOf(project, entry)
-  if (!feature) return []
-  const points = pointsOfEntry(feature, entry)
-  const node = getNode(points, entry.node)
-  if (!node) return []
-  const scale = view.scale > 0 ? view.scale : 1
-  const out = []
+function drawNodeHandles(out, node, scale, key) {
   const sides = [
     { side: 'in', x: node.ix, y: node.iy },
     { side: 'out', x: node.ox, y: node.oy },
@@ -306,19 +350,104 @@ export function handleDecorations(project, selection, view) {
     const dist = Math.hypot(handle.x - node.x, handle.y - node.y) * scale
     if (dist < 0.5) continue // 角点：手柄 = 点自身，数据上不存在
     out.push(
-      deco(`deco:handle:${entry.kind}:${entry.id}:${entry.node}:${handle.side}`, 'casing', {
+      deco(`deco:handle:${key}:${handle.side}`, 'casing', {
         type: 'bezier',
         points: [node.x, node.y, 0, node.x, node.y, node.x, node.y, handle.x, handle.y, 0, handle.x, handle.y, handle.x, handle.y],
         closed: false,
       }, { stroke: '#7AB8FF', width: 1.2, opacity: 0.9 }),
-      deco(`deco:handle-dot:${entry.kind}:${entry.id}:${entry.node}:${handle.side}`, 'area', {
+      deco(`deco:handle-dot:${key}:${handle.side}`, 'area', {
         type: 'polygon',
         points: circles(handle.x, handle.y, 4 / scale, 12),
         closed: true,
       }, { fill: WHITE, stroke: SELECT_COLOR, width: 1.5 }),
     )
   }
+}
+
+/**
+ * 选中节点的手柄（5 px 圆 + 连接线）。手柄 = 自身坐标（角点）时不画。
+ *
+ * A7：**子级里选中多个节点 → 把所有选中点的把手都画出来，但不可拖**
+ * （命中层 `l4-hit/index.js` 只在"单选一个点"时开放手柄命中 —— 画 ≠ 可编辑）。
+ * @param {object} project @param {object} selection @param {object} view
+ * @returns {object[]}
+ */
+export function handleDecorations(project, selection, view) {
+  if (!project || !selection || selection.level !== 'sub') return []
+  const entries = (selection.entries ?? []).filter((entry) => entry && entry.type === 'node')
+  if (!entries.length) return []
+  const scale = view.scale > 0 ? view.scale : 1
+  const out = []
+  for (const entry of entries) {
+    const feature = featureOf(project, entry)
+    if (!feature) continue
+    const points = pointsOfEntry(feature, entry)
+    const node = getNode(points, entry.node)
+    if (!node) continue
+    drawNodeHandles(out, node, scale, `${entry.kind}:${entry.id}:${entry.node}`)
+  }
   return out
+}
+
+/* ============================================================
+ * 吸附标记（B4：悬停即显示）
+ * ============================================================ */
+
+/**
+ * 吸附标记：圆环 + 十字。`target` 是 `l4-tools/snap.js` 的输出。
+ * @param {{x:number,y:number,type:string}} target @param {object} view
+ * @param {{ghost?:boolean}} [options] `ghost` = 悬停预览（半透明）
+ */
+export function snapDecoration(target, view, options = {}) {
+  if (!target) return []
+  const scale = view.scale > 0 ? view.scale : 1
+  const radius = (target.type === 'node' ? 9 : 7) / scale
+  const color = target.type === 'start' ? '#2F80ED' : '#FF8A00'
+  const opacity = options.ghost ? 0.65 : 1
+  const arm = 12 / scale
+  const out = [
+    deco('deco:snap', 'area', {
+      type: 'polygon',
+      points: circles(target.x, target.y, radius, 20),
+      closed: true,
+    }, { fill: 'none', stroke: color, width: 2, opacity }),
+  ]
+  out.push(
+    deco('deco:snap-x', 'casing', {
+      type: 'bezier',
+      points: [target.x - arm, target.y, 0, target.x - arm, target.y, target.x - arm, target.y, target.x + arm, target.y, 0, target.x + arm, target.y, target.x + arm, target.y],
+      closed: false,
+    }, { stroke: color, width: 1, opacity: opacity * 0.8, dash: [3, 3] }),
+    deco('deco:snap-y', 'casing', {
+      type: 'bezier',
+      points: [target.x, target.y - arm, 0, target.x, target.y - arm, target.x, target.y - arm, target.x, target.y + arm, 0, target.x, target.y + arm, target.x, target.y + arm],
+      closed: false,
+    }, { stroke: color, width: 1, opacity: opacity * 0.8, dash: [3, 3] }),
+  )
+  return out
+}
+
+/**
+ * 虚拟节点标记（§6.8 悬停才显示）：菱形 + 外圈，与真实节点（实心圆）区分。
+ * @param {{x:number,y:number}} point @param {object} view
+ */
+export function virtualDecoration(point, view) {
+  if (!point) return []
+  const scale = view.scale > 0 ? view.scale : 1
+  const r = 6 / scale
+  const diamond = []
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const x = point.x + dx * r
+    const y = point.y + dy * r
+    diamond.push(x, y, 0, x, y, x, y)
+  }
+  return [
+    deco('deco:virtual', 'area', { type: 'polygon', points: diamond, closed: true }, {
+      fill: 'rgba(255,138,0,0.25)',
+      stroke: '#FF8A00',
+      width: 1.8,
+    }),
+  ]
 }
 
 /* ============================================================
@@ -326,20 +455,71 @@ export function handleDecorations(project, selection, view) {
  * ============================================================ */
 
 /**
+ * 24 条 15° 射线（`Ctrl` = 方向固定时的可视化）。
+ *
+ * 两处共用：
+ * - **钢笔**：从"下一段的出发点"（最后一个草稿点 / 正在拉的点）发出；
+ * - **选择工具拖节点**（2026-12-04）：从**上一个点**发出 —— 让"上一个点 → 被拖的点"这段成为放射线。
+ *
+ * 离光标方向最近的一条**高亮**；只画装饰，不写数据。
+ * @param {{origin:{x:number,y:number}, length:number, highlightAngle?:number|null}|null} rays
+ * @param {object} view
+ */
+export function rayFanDecorations(rays, view) {
+  const items = []
+  if (!rays?.origin || !Number.isFinite(rays.length) || rays.length <= 0) return items
+  const { origin, length } = rays
+  const highlight = Number.isFinite(rays.highlightAngle) ? rays.highlightAngle : null
+  for (let i = 0; i < 24; i++) {
+    const angle = (i * Math.PI) / 12
+    const x = origin.x + Math.cos(angle) * length
+    const y = origin.y + Math.sin(angle) * length
+    const on =
+      highlight !== null &&
+      Math.abs(Math.atan2(Math.sin(angle - highlight), Math.cos(angle - highlight))) < Math.PI / 24
+    items.push(
+      deco(
+        `deco:ray:${i}`,
+        'casing',
+        {
+          type: 'bezier',
+          points: [
+            origin.x, origin.y, 0, origin.x, origin.y, origin.x, origin.y,
+            x, y, 0, x, y, x, y,
+          ],
+          closed: false,
+        },
+        on
+          ? { stroke: '#FF8A00', width: 1.8, opacity: 0.95 }
+          : { stroke: 'rgba(255,138,0,0.55)', width: 1, opacity: 0.85, dash: [4, 6] },
+      ),
+    )
+  }
+  return items
+}
+
+/**
  * 草稿装饰。`draft` 由 `pen.js` 提供：
  * ```
- * { points: stride7[], cursor:{x,y}|null, snap:{x,y,kind:'node'|'segment'|'start'}|null,
- *   circle:{center:{x,y}, radius, startAngle, sweep, valid:boolean}|null }
+ * { points: stride7[], activeHandleIndex?:number, cursor:{x,y}|null, snap:{x,y,kind:'node'|'segment'|'start'}|null,
+ *   circle:{center:{x,y}, radius, startAngle, sweep, valid:boolean}|null,
+ *   rays?:{origin:{x,y}, length:number, highlightAngle:number|null}|null }
  * ```
  * @param {object} draft @param {object} view
  */
 export function draftDecorations(draft, view) {
   const items = []
   const points = Array.isArray(draft?.points) ? draft.points : []
-  if (!points.length) return items
+  if (!points.length && !draft?.snap && !draft?.circle) return items
   const scale = view.scale > 0 ? view.scale : 1
+  // C7（2026-12-04 验收修订）：圆模式只隐藏**还没落库的那一段**（光标橡皮筋），
+  // 已经画出来的草稿（含之前画过的弧）必须照常显示 —— 否则按住 R 就把之前的画作全"擦掉"了。
+  const hidePath = draft.hideDraftPath === true
 
-  const path = draft.cursor ? [...points, ...nodeFrom(draft.cursor)] : points
+  // B-4 诊断：Ctrl 按住时的 24 条 15° 射线（画在草稿路径**下面**）
+  items.push(...rayFanDecorations(draft?.rays, view))
+
+  const path = draft.cursor && !hidePath ? [...points, ...nodeFrom(draft.cursor)] : points
   if (nodeCount(path) >= 2) {
     items.push(
       deco('deco:draft', 'casing', { type: 'bezier', points: path, closed: false }, {
@@ -359,6 +539,11 @@ export function draftDecorations(draft, view) {
         closed: true,
       }, { fill: WHITE, stroke: SELECT_COLOR, width: 1.5 }),
     )
+  }
+
+  if (!hidePath && Number.isInteger(draft.activeHandleIndex)) {
+    const node = getNode(points, draft.activeHandleIndex)
+    if (node) drawNodeHandles(items, node, scale, `draft:${draft.activeHandleIndex}`)
   }
 
   if (draft.snap) {

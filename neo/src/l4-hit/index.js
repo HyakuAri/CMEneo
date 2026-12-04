@@ -24,7 +24,7 @@
  * "锁了多少条、被过滤器挡掉多少条"是选择器行为唯一的量化证据（§13-3 / §13-4）。
  */
 
-import { closestPoint, flatten } from '../l0-geom/bezier.js'
+import { closestPoint, flatten, pointAt, segmentAt } from '../l0-geom/bezier.js'
 import { pointInRing, ringFromNodes } from '../l0-geom/polygon.js'
 import { clipPolyline } from '../l0-geom/polyline.js'
 import { screenToWorld, worldToScreen } from '../l0-geom/view.js'
@@ -64,7 +64,8 @@ import {
   toScreenPoints,
   worldBBoxOf,
 } from './geometry.js'
-import { featureEntry, formatAddress, nodeEntry, ringEntry, ringNodeEntry, segmentEntry } from './selection.js'
+import { featureEntry, formatAddress, nodeEntry, ringEntry, ringNodeEntry, segmentEntry, virtualEntry } from './selection.js'
+import { virtualNodes } from './virtual.js'
 
 /** 命中半径（§2.2，一律 CSS px） */
 export const HIT_RADIUS = Object.freeze({
@@ -75,8 +76,11 @@ export const HIT_RADIUS = Object.freeze({
   ringEdge: 6,
 })
 
-/** 子级命中类别 → 优先级（§2.1：手柄 → 节点 → 段 → 环边 → 面） */
-const SUB_RANK = Object.freeze({ handle: 0, node: 1, segment: 2, ring: 3, area: 4 })
+/** 子级命中类别 → 优先级（§2.1：手柄 → 节点 → 虚拟节点 → 段 → 环边 → 面） */
+const SUB_RANK = Object.freeze({ handle: 0, node: 1, virtual: 1.5, segment: 2, ring: 3, area: 4 })
+
+/** 框选时每段贝塞尔取样数（够判"和矩形有没有交集"，不是命中精度） */
+const RECT_SAMPLES = 8
 
 /** 稳定 id 比较（共享节点组代表：数字小的胜，不按字符串比） */
 function stableIdLess(a, b) {
@@ -350,6 +354,36 @@ function hitSub(ctx) {
       if (block >= 0) consider({ type: 'area', dist: 0, entry: ringEntry('region', feature.id, block, null), feature, kind: 'region' }, oi)
     }
   }
+
+  // ④ 虚拟节点（同 level 交点，§6.8）：与点同层、优先级低于真实节点
+  const scale = view.scale > 0 ? view.scale : 1
+  const world = screenToWorld(view, pt.x, pt.y)
+  const radiusWorld = (HIT_RADIUS.node + 2) / scale
+  const drawIndexOf = (roadId) => order.indexOf(roadId)
+  // 已选中的 virtual 条目优先（D2：选中某条路的 virtual 时，点它就该继续是它）
+  const selectedVirtuals = (ctx.selection?.entries ?? []).filter((entry) => entry?.type === 'virtual')
+  const isSelectedVirtual = (roadId, t) =>
+    selectedVirtuals.some((entry) => entry.id === roadId && Math.abs(Number(entry.t) - t) <= 1e-6)
+  for (const cluster of virtualNodes(ctx.project, { near: world, radius: radiusWorld })) {
+    const s = worldToScreen(view, cluster.x, cluster.y)
+    const dist = Math.hypot(s.x - pt.x, s.y - pt.y)
+    if (dist > HIT_RADIUS.node) continue
+    for (const member of cluster.members) {
+      const road = (Array.isArray(ctx.project?.roads) ? ctx.project.roads : []).find((item) => item?.id === member.road)
+      if (!road || !passesFilters(ctx.filters, 'road', road)) continue
+      consider(
+        {
+          type: 'virtual',
+          dist,
+          entry: virtualEntry('road', member.road, member.t, member.seg),
+          feature: road,
+          kind: 'road',
+          virtual: cluster,
+        },
+        isSelectedVirtual(member.road, member.t) ? 1e9 : drawIndexOf(member.road),
+      )
+    }
+  }
   return best ? publicHit(best) : null
 }
 
@@ -364,6 +398,11 @@ function publicHit(cand) {
   }
   if (cand.handle) hit.handle = cand.handle
   if (cand.group && cand.group.length > 1) hit.group = cand.group
+  if (cand.virtual) {
+    hit.virtual = cand.virtual
+    hit.t = cand.entry.t
+    hit.seg = cand.entry.seg
+  }
   if (cand.entry.type === 'segment') hit.seg = cand.entry.seg
   if (cand.entry.type === 'node') hit.node = cand.entry.node
   if (cand.entry.ring !== undefined) hit.ring = cand.entry.ring
@@ -467,9 +506,39 @@ export function boxTest(project, view, rect, options = {}) {
     if (!bounds || !boxOverlapsBox(bounds, worldRect)) continue
     stats.considered += 1
     if (!gate(rec, ctx)) continue
+    // 2026-12-04 验收：框选**不按两级** —— 道路产出"节点 + 线段"两类独立条目；
+    // 其余要素（区域 / POI / 文字 / 底图）没有子级，仍按要素命中。
+    if (rec.kind === 'road' || rec.kind === 'rail') {
+      pushRoadEntriesInRect(rec, worldRect, candidates)
+      continue
+    }
     if (!featureHitsRect(rec, view, worldRect)) continue
     candidates.push(featureEntry(rec.kind, rec.feature.id))
   }
   stats.matched = candidates.length
   return { candidates, stats, rect: worldRect }
+}
+
+/** 一条路 / 铁路落在矩形内的节点与线段（先点后段，各自一条记录） */
+function pushRoadEntriesInRect(rec, rect, out) {
+  const feature = rec.feature
+  const points = feature.points
+  const n = nodeCount(points)
+  const closed = !!feature.closed
+  const inside = (x, y) => x >= rect.minX && x <= rect.maxX && y >= rect.minY && y <= rect.maxY
+  for (let i = 0; i < n; i++) {
+    const node = getNode(points, i)
+    if (node && inside(node.x, node.y)) out.push(nodeEntry(rec.kind, feature.id, i))
+  }
+  const segCount = Math.max(0, closed ? n : n - 1)
+  for (let s = 0; s < segCount; s++) {
+    const seg = segmentAt(points, s, closed)
+    if (!seg) continue
+    const poly = []
+    for (let k = 0; k <= RECT_SAMPLES; k++) {
+      const p = pointAt(seg, k / RECT_SAMPLES)
+      poly.push({ x: p.x, y: p.y })
+    }
+    if (clipPolyline(poly, rect).length > 0) out.push(segmentEntry(rec.kind, feature.id, s))
+  }
 }

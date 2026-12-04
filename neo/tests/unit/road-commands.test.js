@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
-  commitDraft,
   deriveNextId,
   mergeRoads,
   reverseRoad,
+  simplifyBlockedReason,
   simplifyRoad,
+  splitAtSegments,
   splitRoad,
 } from '../../src/l5-commands/road.js'
+import { commitDraft } from '../../src/l5-commands/road-draft.js'
 import { deleteNodeAt, insertPointOnRoad, setNodeHandles, setNodeType } from '../../src/l5-commands/road-nodes.js'
 import { remapRanges } from '../../src/l5-commands/ranges.js'
 import { addJunction } from '../../src/l5-commands/junction.js'
+import { splitAt } from '../../src/l0-geom/bezier.js'
 
 /**
  * E-4 道路命令（规范 §10 / §13-27；D14 / D20）
@@ -277,6 +280,16 @@ describe('§10.2 合并（数字小的 id 胜；接点去重）', () => {
     const out = mergeRoads(p, 'road_1', 'road_2')
     expect(out.junctions).toEqual([])
   })
+
+  it('合并两条样式不同的路：B 的基础样式写成它那段的 styleRange（外观保留）', () => {
+    const a = road('road_1', [n(0, 0), n(1, 0)])
+    const b = road('road_2', [n(1, 0), n(2, 0)])
+    b.style = { width: 3.25, step: 2.75, fill: '#F00', stroke: '#0F0' }
+    const out = mergeRoads(project([a, b]), 'road_1', 'road_2')
+    const merged = out.roads[0]
+    expect(merged.style).toEqual(a.style)
+    expect(merged.styleRanges).toEqual([{ from: 1, to: 1, style: b.style }])
+  })
 })
 
 describe('§10.5 反转', () => {
@@ -308,15 +321,166 @@ describe('§10.5 反转', () => {
   })
 })
 
-describe('§10.1 简化', () => {
-  it('折线共线点被 DP 删除；贝塞尔路直接拒绝', () => {
+describe('§10.0 拆分（Ctrl+Alt：选中的连续线段切成独立的路）', () => {
+  it('直线 4 点（3 段）选 1 段 → 三段，起点侧保留原 id', () => {
     const line = road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0)])
-    const simplified = simplifyRoad(project([line]), 'road_1', 0)
-    expect(simplified.roads[0].points.length).toBeLessThan(line.points.length)
+    const out = splitAtSegments(project([line]), 'road_1', [1])
+    expect(out.roads).toHaveLength(3)
+    expect(out.roads.map((item) => item.id)).toEqual(['road_1', 'road_2', 'road_3'])
+    const xs = out.roads.map((item) => Array.from({ length: item.points.length / 7 }, (_, k) => item.points[k * 7]))
+    expect(xs).toEqual([[0, 1], [1, 2], [2, 3]])
+  })
 
-    const curved = road('road_2', [n(0, 0), [3, 0, 0, 3, 1, 3, 0]].flat())
-    const p = project([curved])
-    expect(simplifyRoad(p, 'road_2', 0.001)).toBe(p)
+  it('环线选 1 段 → 剩下的开环 + 那一段独立', () => {
+    const ring = road('road_1', [n(0, 0), n(2, 0), n(2, 2), n(0, 2)], { closed: true })
+    const out = splitAtSegments(project([ring]), 'road_1', [1])
+    expect(out.roads).toHaveLength(2)
+    const rest = out.roads.find((item) => item.id === 'road_1')
+    expect(rest.closed).toBe(false)
+    expect(rest.points.length / 7).toBe(4) // 剩下 3 段 = 4 个点（开口）
+    const cut = out.roads.find((item) => item.id !== 'road_1')
+    expect(cut.closed).toBe(false)
+    expect(cut.points.length / 7).toBe(2)
+  })
+
+  it('环线选**回绕**的两段（[0,3]）也算连续', () => {
+    const ring = road('road_1', [n(0, 0), n(2, 0), n(2, 2), n(0, 2)], { closed: true })
+    const out = splitAtSegments(project([ring]), 'road_1', [0, 3])
+    expect(out.roads).toHaveLength(2)
+    const nodes = out.roads.map((item) => item.points.length / 7).sort()
+    expect(nodes).toEqual([3, 3])
+    expect(out.roads.every((item) => item.closed === false)).toBe(true)
+  })
+
+  it('不连续（[0,2]）→ 原 project（不落历史步）', () => {
+    const p = project([road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0)])])
+    expect(splitAtSegments(p, 'road_1', [0, 2])).toBe(p)
+  })
+
+  it('styleRanges 跟着片段走', () => {
+    const line = road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0)], {
+      styleRanges: [{ from: 2, to: 2, style: { fill: '#f00' } }],
+    })
+    const out = splitAtSegments(project([line]), 'road_1', [1])
+    const right = out.roads.find((item) => item.points[0] === 2)
+    expect(right.styleRanges).toEqual([{ from: 0, to: 0, style: { fill: '#f00' } }])
+  })
+})
+
+describe('§10.1 简化（D27：删光标指着的那个点，一次一个）', () => {
+  it('开环：只删点名的那一个点，其余点原样（不是"只留首尾"）', () => {
+    const line = road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0), n(4, 0)])
+    const out = simplifyRoad(project([line]), 'road_1', 2)
+    const pts = out.roads[0].points
+    expect(pts.length / 7).toBe(4)
+    expect(Array.from({ length: 4 }, (_, k) => pts[k * 7])).toEqual([0, 1, 3, 4])
+  })
+
+  it('闭环：删中间一个点 → 少一个点、仍闭环；不是批删到 3 点', () => {
+    const k = 0.552285
+    const circle = [
+      [1, 0, 0, 1, -k, 1, k],
+      [0, 1, 0, -k, 1, k, 1],
+      [-1, 0, 0, -1, k, -1, -k],
+      [0, -1, 0, k, -1, -k, -1],
+    ]
+    const out = simplifyRoad(project([road('road_1', circle, { closed: true })]), 'road_1', 1)
+    expect(out.roads[0].closed).toBe(true)
+    expect(out.roads[0].points.length / 7).toBe(3)
+    // 留下原 #0 / #2 / #3（删的是 #1）
+    expect(out.roads[0].points.slice(0, 2)).toEqual([1, 0])
+    expect(out.roads[0].points.slice(14, 16)).toEqual([0, -1])
+  })
+
+  it('3 点闭环删一个 → 2 点、closed = false（降级为直线路；不设点数下限）', () => {
+    const tri = [n(0, 0), n(1, 0), n(0, 1)]
+    const out = simplifyRoad(project([road('road_1', tri, { closed: true })]), 'road_1', 1)
+    expect(out.roads[0].closed).toBe(false)
+    expect(out.roads[0].points.length / 7).toBe(2)
+    expect(out.roads[0].points.slice(0, 2)).toEqual([0, 0])
+    expect(out.roads[0].points.slice(7, 9)).toEqual([0, 1])
+  })
+
+  it('2 点路再删 → 不足 2 点，整条路删除（用户口径：特性，不禁止）', () => {
+    const out = simplifyRoad(project([road('road_1', [n(0, 0), n(1, 0)])]), 'road_1', 0)
+    expect(out.roads).toEqual([])
+  })
+
+  it('连续四次：5 点闭环 → 4 → 3 → 2（降级直线）→ 整条删除', () => {
+    let p = project([road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0), n(4, 0)], { closed: true })])
+    p = simplifyRoad(p, 'road_1', 1)
+    expect(p.roads[0].points.length / 7).toBe(4)
+    p = simplifyRoad(p, 'road_1', 1)
+    expect(p.roads[0].points.length / 7).toBe(3)
+    p = simplifyRoad(p, 'road_1', 1)
+    expect(p.roads[0].points.length / 7).toBe(2)
+    expect(p.roads[0].closed).toBe(false)
+    p = simplifyRoad(p, 'road_1', 0)
+    expect(p.roads).toEqual([])
+  })
+
+  it('前后 level 不同 → 拒绝（返回原 project）；同 level 的点照删，spans 跟着重映射', () => {
+    const line = road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0), n(4, 0)], {
+      spans: [
+        { from: 0, to: 0, kind: 'ground', level: 0 },
+        { from: 1, to: 3, kind: 'bridge', level: 1 },
+      ],
+    })
+    const p0 = project([line])
+    expect(simplifyBlockedReason(p0, 'road_1', 1)).toBe('level')
+    expect(simplifyRoad(p0, 'road_1', 1)).toBe(p0)
+
+    const out = simplifyRoad(p0, 'road_1', 2) // 左右都是桥段
+    expect(out.roads[0].points.length / 7).toBe(4)
+    expect(out.roads[0].spans).toEqual([
+      { from: 0, to: 0, kind: 'ground', level: 0 },
+      { from: 1, to: 2, kind: 'bridge', level: 1 },
+    ])
+  })
+
+  it('曲线：删中间点后邻居把手仍在（曲线仍是曲线，不是拍平）', () => {
+    const seg = { p0: { x: 0, y: 0 }, p1: { x: 0.7, y: 1 }, p2: { x: 1.3, y: 1 }, p3: { x: 2, y: 0 }, from: 0, to: 0, straight: false }
+    const split = splitAt(seg, 0.5)
+    const shaped = [
+      [seg.p0.x, seg.p0.y, 0, seg.p0.x, seg.p0.y, split.left.p1.x, split.left.p1.y],
+      [split.point.x, split.point.y, 0, split.left.p2.x, split.left.p2.y, split.right.p1.x, split.right.p1.y],
+      [seg.p3.x, seg.p3.y, 0, split.right.p2.x, split.right.p2.y, seg.p3.x, seg.p3.y],
+    ]
+    const points = simplifyRoad(project([road('road_2', shaped)]), 'road_2', 1).roads[0].points
+    expect(points.length / 7).toBe(2)
+    expect(Math.abs(points[5] - points[0]) + Math.abs(points[6] - points[1])).toBeGreaterThan(1e-6)
+    expect(Math.abs(points[7 + 3] - points[7]) + Math.abs(points[7 + 4] - points[7 + 1])).toBeGreaterThan(1e-6)
+  })
+
+  it('junction / pin / styleRanges 下标跟着重映射；指向被删点的引用丢弃', () => {
+    const line = road('road_1', [n(0, 0), n(1, 0), n(2, 0), n(3, 0), n(4, 0)], {
+      styleRanges: [{ from: 3, to: 4, style: { fill: '#f00' } }],
+    })
+    const spur = road('road_2', [n(0, 1), n(0, 2)])
+    const spur2 = road('road_3', [n(4, 1), n(4, 2)])
+    const spur3 = road('road_4', [n(2, 1), n(2, 2)])
+    const p = {
+      ...project([line, spur, spur2, spur3], [
+        { id: 'junct_start', level: 0, members: [{ road: 'road_1', node: 0 }, { road: 'road_2', node: 0 }], inserted: [] },
+        { id: 'junct_end', level: 0, members: [{ road: 'road_1', node: 4 }, { road: 'road_3', node: 0 }], inserted: [] },
+        { id: 'junct_mid', level: 0, members: [{ road: 'road_1', node: 2 }, { road: 'road_4', node: 0 }], inserted: [] },
+      ]),
+      pins: [{ road: 'road_1', node: 4, t: 0.5 }],
+      version: 6,
+    }
+    const out = simplifyRoad(p, 'road_1', 2) // 删 #2（junct_mid 指向它）
+    expect(out.roads[0].points.length / 7).toBe(4)
+    expect(out.junctions.map((j) => j.id)).toEqual(['junct_start', 'junct_end'])
+    expect(out.junctions[1].members[0]).toEqual({ road: 'road_1', node: 3 })
+    expect(out.pins).toEqual([{ road: 'road_1', node: 3, t: 0.5 }])
+    expect(out.roads[0].styleRanges).toEqual([{ from: 2, to: 3, style: { fill: '#f00' } }])
+  })
+
+  it('非法下标 / 不存在的路 → 原 project（无历史步）', () => {
+    const p = project([road('road_1', [n(0, 0), n(1, 0), n(2, 0)])])
+    expect(simplifyRoad(p, 'road_1', 3)).toBe(p)
+    expect(simplifyRoad(p, 'road_1', -1)).toBe(p)
+    expect(simplifyRoad(p, 'road_9', 0)).toBe(p)
   })
 })
 

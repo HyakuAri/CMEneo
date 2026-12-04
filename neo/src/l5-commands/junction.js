@@ -208,6 +208,23 @@ export function dropRoadFromJunctions(project, roadId) {
   }))
 }
 
+/**
+ * `Alt` 拆解一个真实共享节点（§6.6 ② / D6）：把该路的这个成员从连接里移除。
+ * 成员不足 2 → 整条记录解散（`mapJunctions` 负责）。默认全组移动**不动** junction。
+ * @param {object} project @param {string} roadId @param {number} node
+ */
+export function dropJunctionMember(project, roadId, node) {
+  return mapJunctions(project, (junction) => {
+    const has = (junction.members ?? []).some((m) => m.road === roadId && m.node === node)
+    if (!has) return junction
+    return {
+      ...junction,
+      members: (junction.members ?? []).filter((m) => !(m.road === roadId && m.node === node)),
+      inserted: (junction.inserted ?? []).filter((m) => !(m.road === roadId && m.node === node)),
+    }
+  })
+}
+
 /** 某条路的全部连接（E-7 heal / 状态栏用） */
 export function junctionsForRoad(project, roadId) {
   return junctionsOf(project).filter((junction) => junction.members?.some((m) => m.road === roadId))
@@ -218,4 +235,17 @@ export function nodePointOf(project, roadId, index) {
   const road = (project?.roads ?? []).find((r) => r?.id === roadId)
   if (!road) return null
   return getNode(road.points, index)
+}
+
+/* ============================================================
+ * 命令对象
+ * ============================================================ */
+
+/** `Alt` 拆解节点时同步 junction（D6） */
+export function dropJunctionMemberCommand(roadId, node) {
+  return {
+    id: 'junction.detach',
+    label: '拆解节点',
+    apply: (project) => dropJunctionMember(project, roadId, node),
+  }
 }

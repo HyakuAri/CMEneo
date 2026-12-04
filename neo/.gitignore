@@ -3,12 +3,13 @@ dist/
 .DS_Store
 *.local
 .vite/
+*.log
 
-# 本机 npm 缓存（沙箱内只能用工作区内的缓存目录）
+# 本机 npm 缓存（受限环境下的安装缓存）
 .npm-cache/
 
 # 临时产物（截图验证、chrome profile 等）
 .tmp/
 
-# 生成型黄金样本：见 tests/fixtures/generate.mjs，不进仓库
-tests/fixtures/generated/
+# 生成型规模样本：008（123 MB）不进仓库；006/007/road-lab 已带
+tests/fixtures/generated/008-full-2m.json

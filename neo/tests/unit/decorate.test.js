@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createView } from '../../src/l0-geom/view.js'
-import { boxDecoration, selectionDecorations } from '../../src/l4-tools/assumed-decorate.js'
+import { boxDecoration, pendingDecorations, selectionDecorations } from '../../src/l4-tools/assumed-decorate.js'
 import { featureEntry, nodeEntry, ringEntry, segmentEntry } from '../../src/l4-hit/selection.js'
 
 /**
@@ -49,17 +49,32 @@ const project = {
 const selectionOf = (...entries) => ({ level: entries.some((e) => e.type !== 'feature') ? 'sub' : 'feature', entries, active: entries[entries.length - 1] ?? null })
 
 describe('selectionDecorations：选中看得见', () => {
-  it('要素级：道路是 casing 高亮，区域是 area 高亮（带 pieces / holes 子环）', () => {
+  it('要素级：整条路拆成"每段 + 每个点"高亮，区域是 area 高亮（带 pieces / holes 子环）', () => {
     const items = selectionDecorations(project, selectionOf(featureEntry('road', 'road_1'), featureEntry('region', 'region_1')), VIEW)
-    expect(items).toHaveLength(2)
+    // road_1 只有 2 个节点、1 段 → 1 段 casing + 2 个点；区域 1 个 area
+    expect(items).toHaveLength(4)
 
-    const road = items.find((item) => item.key === 'deco:road:road_1')
-    expect(road.kind).toBe('casing')
-    expect(road.geometry.points).toBe(project.roads[0].points)
+    const seg = items.find((item) => item.key === 'deco:road:road_1@s0')
+    expect(seg.kind).toBe('casing')
+    // 单段路：段几何就是这两个节点（新数组，内容相同）
+    expect(seg.geometry.points).toEqual(project.roads[0].points)
+
+    const dot = items.find((item) => item.key === 'deco:road:road_1@node1')
+    expect(dot.kind).toBe('area')
+    expect(dot.style.fill).toBe('#1B8DFF')
 
     const region = items.find((item) => item.key === 'deco:region:region_1')
     expect(region.kind).toBe('area')
     expect(region.geometry.subpaths).toHaveLength(2) // 1 个副块 + 1 个洞
+  })
+
+  it('框选待选：同一个点的 key 带 pending 前缀、颜色换成橙色', () => {
+    const items = pendingDecorations(project, [nodeEntry('road', 'road_1', 0), segmentEntry('road', 'road_1', 0)], VIEW)
+    expect(items).toHaveLength(2)
+    const dot = items.find((item) => item.key === 'deco:pending:road:road_1@node0')
+    expect(dot.style.stroke).toBe('#FF8A00')
+    const seg = items.find((item) => item.key === 'deco:pending:road:road_1@s0')
+    expect(seg.style.dash).toEqual([5, 3])
   })
 
   it('POI / 文字：锚点画圈（area + fill）', () => {

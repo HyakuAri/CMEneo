@@ -215,15 +215,15 @@ describe('§13-10 框选上限', () => {
 })
 
 /* ============================================================
- * §13-11 框选复位粒度
+ * §13-11 框选粒度（2026-12-04 修订：不再复位到 feature）
  * ============================================================ */
 
-describe('§13-11 框选把粒度复位到 feature', () => {
-  it('子级选区 + 框选 → 要素级', () => {
+describe('§13-11 框选结果是 sub 级（点 / 段独立）', () => {
+  it('子级选区 + 框选 → 仍是子级，候选原样进选区', () => {
     const sub = { level: 'sub', entries: [nodeEntry('road', 'road_1', 0)], active: nodeEntry('road', 'road_1', 0) }
-    const result = settleBox(null, sub, [featureEntry('road', 'road_9')], { ctrl: true }, { normalize: false })
-    expect(result.selection.level).toBe('feature')
-    expect(result.selection.entries).toEqual([featureEntry('road', 'road_9')])
+    const result = settleBox(null, sub, [nodeEntry('road', 'road_9', 2)], { ctrl: true }, { normalize: false })
+    expect(result.selection.level).toBe('sub')
+    expect(result.selection.entries).toEqual([nodeEntry('road', 'road_9', 2)])
   })
 })
 

@@ -251,7 +251,7 @@ export function insertNodeAt(points, spans, at, x, y, options = {}) {
  * @param {Array<Object>} spans
  * @param {number} segment 段下标（0..段数-1）
  * @param {number} t 0..1
- * @param {{z?:number, closed?:boolean}} [options]
+ * @param {{z?:number, closed?:boolean, preciseHandles?:boolean}} [options]
  * @returns {{points:number[], spans:Array<Object>, index:number, t:number}|null}
  */
 export function insertNodeAtT(points, spans, segment, t, options = {}) {
@@ -268,11 +268,17 @@ export function insertNodeAtT(points, spans, segment, t, options = {}) {
   const z0 = src[kPrev + 2] ?? 0
   const z1 = src[kNext + 2] ?? 0
   const z = Number.isFinite(options.z) ? options.z : z0 + (z1 - z0) * u
-  const node = [roundCoord(point.x), roundCoord(point.y), z, roundCoord(left.p2.x), roundCoord(left.p2.y), roundCoord(right.p1.x), roundCoord(right.p1.y)]
-  src[kPrev + 5] = roundCoord(left.p1.x)
-  src[kPrev + 6] = roundCoord(left.p1.y)
-  src[kNext + 3] = roundCoord(right.p2.x)
-  src[kNext + 4] = roundCoord(right.p2.y)
+  // 可逆插点保留控制点精度：Z 除以 t 或 1−t，提前量化会放大舍入误差。
+  const handleCoord = options.preciseHandles ? (value) => value : roundCoord
+  const x = roundCoord(point.x)
+  const y = roundCoord(point.y)
+  const node = seg.straight
+    ? [x, y, z, x, y, x, y]
+    : [x, y, z, handleCoord(left.p2.x), handleCoord(left.p2.y), handleCoord(right.p1.x), handleCoord(right.p1.y)]
+  src[kPrev + 5] = handleCoord(left.p1.x)
+  src[kPrev + 6] = handleCoord(left.p1.y)
+  src[kNext + 3] = handleCoord(right.p2.x)
+  src[kNext + 4] = handleCoord(right.p2.y)
   const index = closed && segment === n - 1 ? n : segment + 1
   const out = src.slice(0, index * STRIDE).concat(node, src.slice(index * STRIDE))
   return { points: out, spans: spansAfterInsert(spans, index), index, t: u }

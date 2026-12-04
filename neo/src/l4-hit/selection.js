@@ -40,15 +40,26 @@ import {
   ringEntry,
   ringNodeEntry,
   segmentEntry,
+  virtualEntry,
 } from './address.js'
 
-export { entriesEqual, featureEntry, formatAddress, nodeEntry, parseAddress, ringEntry, ringNodeEntry, segmentEntry }
+export {
+  entriesEqual,
+  featureEntry,
+  formatAddress,
+  nodeEntry,
+  parseAddress,
+  ringEntry,
+  ringNodeEntry,
+  segmentEntry,
+  virtualEntry,
+}
 
 /** 两级粒度（规范 §1） */
 export const LEVELS = ['feature', 'sub']
 
-/** 子级条目的三种形态（同一层，按距离分开） */
-export const SUB_TYPES = ['segment', 'node', 'ring']
+/** 子级条目的形态（同一层，按距离分开；虚拟节点与点同层，§6.8） */
+export const SUB_TYPES = ['segment', 'node', 'virtual', 'ring']
 
 /** 框选上限（规范 §7 / 决策 D18.6）：超出**拒绝**，不做部分结果 */
 export const BOX_SELECT_LIMIT = 2000
@@ -351,14 +362,37 @@ export function settleBox(project, selection, candidates, modifiers, options = {
     return { selection: base, rejected: true, reason: 'limit', count: list.length, op, stats: { kept: base.entries.length } }
   }
 
-  const raised = raiseToFeatures(base)
-  const next = applyOperation(op, raised, list, { shrink: true })
-  const fixed = { level: 'feature', entries: next.entries, active: next.active }
+  // 2026-12-04 验收：框选**不按两级** —— 结果就是"线段 + 点"的集合。
+  // 已有选区里的要素级条目先展开成它自己的段 / 点，这样 +Shift / Alt 的并、差、交才有意义。
+  const expanded = base.entries.flatMap((entry) => expandFeatureEntry(project, entry))
+  const next = applyOperation(op, { level: 'sub', entries: expanded, active: null }, list, { shrink: true })
+  // 不变量 1：空集 → 空选区且粒度回 feature
+  const fixed = { level: next.entries.length ? 'sub' : 'feature', entries: next.entries, active: next.active }
   if (options.normalize === false || !project) {
     return { selection: fixed, rejected: false, reason: null, count: list.length, op, stats: { kept: fixed.entries.length } }
   }
   const { selection: clean, stats } = normalizeSelection(project, fixed)
   return { selection: clean, rejected: false, reason: null, count: list.length, op, stats }
+}
+
+/**
+ * 要素级条目 → 它的全部节点 + 全部线段（框选混合叠加时用；非道路类返回原条目）。
+ * @param {object} project @param {object} entry
+ * @returns {object[]}
+ */
+function expandFeatureEntry(project, entry) {
+  if (!entry || entry.type !== 'feature') return [entry]
+  if (entry.kind !== 'road' && entry.kind !== 'rail') return [entry]
+  const list = entry.kind === 'road' ? project?.roads : project?.rails
+  const feature = (Array.isArray(list) ? list : []).find((item) => item && item.id === entry.id)
+  if (!feature || !Array.isArray(feature.points)) return [entry]
+  const n = Math.floor(feature.points.length / 7)
+  if (n < 2) return [entry]
+  const out = []
+  for (let i = 0; i < n; i++) out.push(nodeEntry(entry.kind, entry.id, i))
+  const segCount = feature.closed ? n : n - 1
+  for (let s = 0; s < segCount; s++) out.push(segmentEntry(entry.kind, entry.id, s))
+  return out
 }
 
 /* ============================================================
@@ -439,6 +473,7 @@ export function addressIsValid(feature, kind, entry) {
   if (kind === 'road' || kind === 'rail') {
     const points = feature.points
     const n = nodeCountOf(points)
+    if (entry.type === 'virtual') return Number.isFinite(entry.t) && entry.t >= 0 && entry.t <= 1
     if (entry.type === 'node') return Number.isInteger(entry.node) && entry.node >= 0 && entry.node < n
     if (entry.type === 'segment') {
       const count = n >= 2 && feature.closed ? n : Math.max(0, n - 1)
