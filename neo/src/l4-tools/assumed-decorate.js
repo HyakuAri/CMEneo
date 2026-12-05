@@ -15,6 +15,12 @@ import { getNode, nodeCount } from '../l0-model/nodes.js'
 
 const SELECT_COLOR = '#1B8DFF'
 const SELECT_SOFT = 'rgba(27,141,255,0.45)'
+/** 地块草稿按住 `Alt`（差集）时的"将被减掉"色 */
+const CUT_COLOR = '#E5484D'
+const CUT_SOFT = 'rgba(229,72,77,0.55)'
+/** E5-B8 / D45：地块"加"的草稿色 = 绿（红=减、绿=加，预览色就是操作承诺） */
+const ADD_COLOR = '#2E7D32'
+const ADD_SOFT = 'rgba(46,125,50,0.55)'
 /** 框选"待选"色（松手前）：与吸附标记同色系，避免和已选中的蓝混淆 */
 const PENDING_COLOR = '#FF8A00'
 const PENDING_SOFT = 'rgba(255,138,0,0.45)'
@@ -118,7 +124,8 @@ function featureDecoration(record) {
     const subpaths = []
     for (const piece of feature.pieces ?? []) subpaths.push(piece)
     for (const list of feature.holes ?? []) for (const hole of list ?? []) subpaths.push(hole)
-    return deco(key, 'area', { type: 'polygon', points: feature.points, closed: true, subpaths }, {
+    // E-5：地块的环带手柄 → `bezier`（否则高亮只描弦，曲线地块会"跑偏"）
+    return deco(key, 'area', { type: 'bezier', points: feature.points, closed: true, subpaths }, {
       fill: 'none',
       stroke: SELECT_COLOR,
       width: 2.5,
@@ -187,9 +194,12 @@ function subDecoration(project, entry, view, tone = 'select') {
   }
 
   if (entry.type === 'segment') {
-    const points = segmentPoints(feature.points, entry.seg)
+    // E-5：地块的"边"是**环上的边**（`@k{ring}[h]s{seg}`），要按环取节点
+    const ringPoints = entry.kind === 'region' ? ringPointsOf(feature, entry.ring, entry.hole) : feature.points
+    const points = segmentPoints(ringPoints, entry.seg)
     if (!points) return null
-    return deco(`${prefix}${address}@s${entry.seg}`, 'casing', {
+    const ringKey = entry.kind === 'region' ? `@k${entry.ring}${entry.hole === undefined || entry.hole === null ? '' : `h${entry.hole}`}` : ''
+    return deco(`${prefix}${address}${ringKey}@s${entry.seg}`, 'casing', {
       type: 'bezier',
       points,
       closed: false,
@@ -200,7 +210,7 @@ function subDecoration(project, entry, view, tone = 'select') {
     const points = ringPointsOf(feature, entry.ring, entry.hole)
     if (!Array.isArray(points)) return null
     return deco(`${prefix}${address}@k${entry.ring}h${entry.hole ?? ''}`, 'area', {
-      type: 'polygon',
+      type: 'bezier',
       points,
       closed: true,
     }, { fill: 'none', stroke: strong, width: 3 })
@@ -384,7 +394,9 @@ export function handleDecorations(project, selection, view) {
     const points = pointsOfEntry(feature, entry)
     const node = getNode(points, entry.node)
     if (!node) continue
-    drawNodeHandles(out, node, scale, `${entry.kind}:${entry.id}:${entry.node}`)
+    // E-5：key 必须带环 / 洞，否则不同环上的同号角会互相覆盖（只亮一个）
+    const ringKey = entry.ring === undefined ? '' : `@k${entry.ring}${entry.hole === undefined || entry.hole === null ? '' : `h${entry.hole}`}`
+    drawNodeHandles(out, node, scale, `${entry.kind}:${entry.id}${ringKey}:${entry.node}`)
   }
   return out
 }
@@ -499,11 +511,15 @@ export function rayFanDecorations(rays, view) {
 }
 
 /**
- * 草稿装饰。`draft` 由 `pen.js` 提供：
+ * 草稿装饰。`draft` 由 `pen.js` / `region.js` 提供：
  * ```
  * { points: stride7[], activeHandleIndex?:number, cursor:{x,y}|null, snap:{x,y,kind:'node'|'segment'|'start'}|null,
  *   circle:{center:{x,y}, radius, startAngle, sweep, valid:boolean}|null,
- *   rays?:{origin:{x,y}, length:number, highlightAngle:number|null}|null }
+ *   rays?:{origin:{x,y}, length:number, highlightAngle:number|null}|null,
+ *   // E-5 地块专用（道路不传，行为不变）：
+ *   closeRing?: boolean,            // 画"隐含的闭合段"（虚线，回到起点）
+ *   fill?: {color:string, opacity:number}|null, // 草稿填色预览
+ *   tone?: 'select'|'add'|'cut' }    // `cut` = 按住 Alt 时"将被减掉"的红；`add` = 地块默认的绿
  * ```
  * @param {object} draft @param {object} view
  */
@@ -515,18 +531,47 @@ export function draftDecorations(draft, view) {
   // C7（2026-12-04 验收修订）：圆模式只隐藏**还没落库的那一段**（光标橡皮筋），
   // 已经画出来的草稿（含之前画过的弧）必须照常显示 —— 否则按住 R 就把之前的画作全"擦掉"了。
   const hidePath = draft.hideDraftPath === true
+  const tone = draft.tone === 'cut' ? CUT_COLOR : draft.tone === 'add' ? ADD_COLOR : SELECT_COLOR
+  const toneSoft = draft.tone === 'cut' ? CUT_SOFT : draft.tone === 'add' ? ADD_SOFT : SELECT_SOFT
 
   // B-4 诊断：Ctrl 按住时的 24 条 15° 射线（画在草稿路径**下面**）
   items.push(...rayFanDecorations(draft?.rays, view))
+
+  // 地块：先把"这块地长什么样"填出来（Alt 时是红 = 将被减掉）
+  if (draft.fill && nodeCount(points) >= 3) {
+    items.push(
+      deco('deco:draft-fill', 'area', {
+        type: 'polygon',
+        points: points.slice(0, nodeCount(points) * 7),
+        closed: true,
+      }, { fill: draft.fill.color, stroke: 'none', width: 0, opacity: draft.fill.opacity ?? 0.25 }),
+    )
+  }
 
   const path = draft.cursor && !hidePath ? [...points, ...nodeFrom(draft.cursor)] : points
   if (nodeCount(path) >= 2) {
     items.push(
       deco('deco:draft', 'casing', { type: 'bezier', points: path, closed: false }, {
-        stroke: SELECT_COLOR,
+        stroke: tone,
         width: 7,
         opacity: 0.55,
       }),
+    )
+  }
+
+  // 地块恒闭合：把"收尾时会补的这条段"先画出来（虚线，最后一点 → 起点）
+  if (draft.closeRing && nodeCount(points) >= 3) {
+    const first = getNode(points, 0)
+    const last = getNode(points, nodeCount(points) - 1)
+    items.push(
+      deco('deco:draft-close', 'casing', {
+        type: 'bezier',
+        points: [
+          last.x, last.y, 0, last.ox, last.oy, last.ox, last.oy,
+          first.x, first.y, 0, first.ix, first.iy, first.ix, first.iy,
+        ],
+        closed: false,
+      }, { stroke: toneSoft, width: 4, dash: [6, 4], opacity: 0.9 }),
     )
   }
 

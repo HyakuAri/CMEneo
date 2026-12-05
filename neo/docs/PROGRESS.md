@@ -1,46 +1,21 @@
 # 进度表
 
 > **怎么看**：一个「波次」= 交接文档第 8 章的一个阶段；每行末尾的 `l` = 这件事落在哪个层（代码目录）。
-> 勾选状态只有三种：`- [x]` 完成（写完成日期）/ `- [ ]` 未开始 / `- [~]` 进行中。
-> **当前结论：波次 0 完成；波次 1 的 A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2 完成；E 线 E-1 / E-2 / E-3 / E-4 完成，E-4.1 实现完成，E-4.2 第一轮修复完成（待第三轮验收）**
-> （A/B 2026-12-01；C 2026-12-02：D12 车道模型 + D13 路名规则；D 2026-12-03：SVG + 位图金字塔，D14/D15 路口决策已记、未实现；
-> **E-1~E-4 2026-12-03**：命中与选择、状态中心、选择工具 + 最小 UI、钢笔 + 节点编辑 + 道路命令；D14 provenance 落成 **D20 / 存档 v5**；
-> **E-4.1 2026-12-03**：工具合并 / 段·环边平移 / 吸附 / 弧把手 / 简化贝塞尔 / 虚拟节点（D21）+ `X`/`Z` + **存档 v6 `pins`**（D22），实现口径记 **D23**；
-> **验收 2026-12-03 晚：19/31 通过**，修复排 **E-4.2**，见 [验收反馈](changes/2026-12-03-E线-E4.1-验收反馈.md)）。
-> **E 线按已冻结的操作层规范实现**（2026-12-03：D18 选择/拖动/框选/精细/过滤器、D19 圆模式 + 道路专项砍项、D21 E-4.1 修订）。
-> **2026-12-04 本地复验**：本次确认的现有功能缺陷已修复，真实浏览器 40 PASS / 0 FAIL。范围和人工验收步骤见 [修复报告](changes/2026-12-04-E线-现有功能Bug修复.md)。
-> **2026-12-04 第二轮验收：9 通过 / 4 不通过 / 1 理解错误**，并提出"移动拼接"与"吸附只认视口内可见点"两条新要求；
-> **E-4.2 第一轮**按 D24 修完 A2 反向松键、A5 `S` 幂等、闭合后无橡皮筋 + 撤 `Backspace`、吸附可见性、移动拼接；
-> **第三轮**按 **D25** 改完 B1 段拖动（只搬这一段）、C7 圆模式（只藏未落库那段）、C8 强制简化（前后 level 不同不删）、
-> 框选（产出点/段 + 橙色待选 + 蓝色确认 + 整条路按段/点渲染）；
-> 单测 48 文件 / 856 项、CDP 端到端 51 项全绿；见 [E-4.2 验收修复](changes/2026-12-04-E线-E4.2-验收修复.md)。
-> **2026-12-04 活跃 Bug 第四轮：B-3 关闭**（D27，简化 = 删右键那个点）；单测 48 文件 / **864** 项、CDP 11/11；
-> 见 [B-3 报告](changes/2026-12-04-B3-简化删错点.md)。
-> **P4 近路口与"点/整路优先级"已由用户 2026-12-04 明示取消，不再修。**
-> **调试可见性**（D26）已落地：工具栏「调试」/ F2 / `?debug=1` 给画布编号与面板，见 [调试可见性](changes/2026-12-04-E线-调试可见性.md)。
+> 勾选只有三种：`- [x]` 完成（写完成日期）/ `- [ ]` 未开始 / `- [~]` 进行中。
 >
-> **当前活跃 bug：0 条**（B-1 / B-2 / B-3 / B-4 全部关闭），唯一入口：[活跃Bug清单](活跃Bug清单.md)。
-> **B-3（简化删错点）2026-12-04 第四轮已关闭**（D27）：简化 = 删右键指着的那个点，一次一个；
-> 不设点数下限（3 点环可降级为 2 点直线，2 点路再删就整条删除）；共点允许；只拒 `level` 边界。
-> **2026-12-04 补修**：绘制中 `Ctrl+Z` = 退一步（D28）；拖节点 `Ctrl` = 从「上一个点」放射（D29）；
-> **B-1** 吸附节点 6px 优先、预览=落点（D30）；**B-2** `Tab` 按住关、关后不钳 360°（D31）；
-> **B-4** 钢笔落点/预览投影到 15° 射线（D32）。
-> **2026-12-04 口径补充（D33）**：吸附的**侦测头只认开口路的自由端点** —— 内部节点、环线节点拖动时**不吸附**
-> （T 字路口共享点仍作为目标被吸）。单测 48 文件 / **894** 项；CDP：B-3 11/11、钢笔 11/11、拖拽射线 5/5、吸附 6/6。
-> **2026-12-04 收尾（D34）**：Ctrl+Alt 拆分选中连续线段；合并时用 styleRanges 保住另一半的样式；环线整条拖动改为'端点捕获线上任意点'。见 [报告](changes/2026-12-04-拆分与合并保外观.md)。
-> **2026-12-04 收尾**：拖动中 Tab 立即关吸附；拖动**整条环线**可以逆向吸到端点；见 [报告](changes/2026-12-04-拖动中Tab与环线逆向吸附.md)。
-> **2026-12-04 整条路拖动吸附修复**：`snapFeatureTranslation` 之前拿"已被本次拖动改过的端点"再加总位移（二次累加），
-> `P/S` 标签也用吸附后的点 —— 两个都修了；见 [报告](changes/2026-12-04-整条路拖动吸附-二次累加.md)。
-> 报告：[B-3](changes/2026-12-04-B3-简化删错点.md) · [Ctrl+Z](changes/2026-12-04-绘制中CtrlZ退一步.md) · [拖拽射线](changes/2026-12-04-拖节点Ctrl放射线.md) · [B-1/B-2/B-4](changes/2026-12-04-B1B2B4-吸附与Ctrl.md)
+> **当前结论（2026-12-05）**：波次 0 完成；A 6/6 · B 6/6 · C 10/10 · D 2/2 完成；
+> **E 线 E-1…E-4.2 全部完工**（含四轮返修，口径 D24–D34）；
+> **E-5 地块功能完工**（E-5.0–E-5.3 + 收尾 + 调试信息；存档 v7，D35 / D36 / D38），
+> 第 2 轮验收的 12 条里**前 9 条已关闭**（组 0 / 组 1 / 组 2 完工，见「E-5 修复批」）。
+> **下一步**：① **组 3**（B7 拆分两块独立 Region / B11 删点钳制手柄 + 改 D36；B6 用户说"等下"；
+> B8 的伴随项按 D40 记一次口径）② 波次 2 合流（`build` + `cull` / `sort` / `decorate` + 接线）③ E-6。
+> E-5.4（长任务）**挂起**，归 UI 第三档（D37.2）。
 >
-> **下一步：逐条修 B-1 / B-2 / B-4（每条最多改 3 次，不收敛即停并按规则 3 报告）→ E-5（区域）→ 波次 2 合流。**
-> 报告：[A 线](changes/2026-12-01-波次1-A线.md) · [A 线收尾](changes/2026-12-01-波次1-A线-收尾.md) · [B 线](changes/2026-12-01-波次1-B线.md) · [C 线](changes/2026-12-02-C线-标注与派生.md) · [D 线](changes/2026-12-03-D线-后端.md) · [E-1](changes/2026-12-03-E线-E1-命中与选择.md) · [E-2](changes/2026-12-03-E线-E2-状态中心.md) · [E-3](changes/2026-12-03-E线-E3-选择工具.md) · [E-4](changes/2026-12-03-E线-E4-钢笔与节点编辑.md) · [E-4.1 清单](changes/2026-12-03-E线-E4.1-Bug清单与规范修订.md) · [E-4.1 实现](changes/2026-12-03-E线-E4.1-实现.md) · [**E-4.1 验收反馈**](changes/2026-12-03-E线-E4.1-验收反馈.md) · [E-4.2 验收修复](changes/2026-12-04-E线-E4.2-验收修复.md) · [操作层规范](操作层规范.md)
+> **每批的过程与数字都在 `docs/changes/`，本文件只留范围与勾选**（D37.3）。
 
 图例：`l0` 地基（几何/数据/空间/历史）· `l1` 派生（LOD/断面/端帽/宽度/标注）· `l2` 场景 · `l3` 画布后端 · `l4` 工具与命中 · `l5` 命令与状态 · `l6` 界面
 
 ---
-
-> **E-4 全部完工（2026-12-04 用户确认）**：E-4.1 / E-4.2 + 四条活跃 bug + 拆分/合并保外观全部落地，单测 894。
 
 ## 波次 0 · 地基（3–5 天）— ✅ 全部完成
 
@@ -94,7 +69,7 @@
 
 ---
 
-## 波次 1 · 五条线并行 — 进行中（A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2；E 未开始）
+## 波次 1 · 五条线并行 — 进行中（A 线 6/6、B 线 6/6、C 线 10/10、D 线 2/2；E 线 E-1…E-5 完工）
 
 > **口径以本文件为准**（用户 2026-12-01 明确：`HANDOFF.md` 可能有错）。A 线 = 下面 6 项，已全部完成。
 
@@ -240,9 +215,9 @@
 > | E-2 | ✅ `l5-store`：状态 + 事件 + 撤销（拖拽 = 一次事务）+ 过滤器状态 | 撤销能跑（2026-12-03 完成） |
 > | E-3 | ✅ `l4-tools/select` + `l5-commands/common` + `l6-ui/{bus,toolbar,statusbar,input}` + `main.js` 接线 | **能选中、能拖、能撤销、能缩放**（2026-12-03 完成，CDP 端到端验证） |
 > | E-4 | ✅ `l4-tools/pen`（吸附 + 圆模式）+ `node-edit` + `l5-commands/road`（拆分/合并/反转/简化）+ 契约 **v5 junctions**（D20） | **能画一条路、能改它的点和手柄**（2026-12-03 完成，CDP 端到端验证） |
-> | E-4.1 | ⚠ **实现完成、验收 19/31 未通过**：选择内置节点、段/区域平移、吸附、弧把手接管、360 独立、简化贝塞尔、虚拟节点（D21）、X/Z + `Project.pins` v6（D22） | 修 E-4 的 31 条显性缺口；[清单](changes/2026-12-03-E线-E4.1-Bug清单与规范修订.md) / [实现报告](changes/2026-12-03-E线-E4.1-实现.md) / **[验收反馈](changes/2026-12-03-E线-E4.1-验收反馈.md)**（2026-12-03） |
-> | E-4.2 | 修验收反馈：A2（`mousedown` / `buttons===3`）、C1（拖动中画把手）、闭合路禁止续绘、P2/P3/P4（闭合路 + `Shift+X/Z` + Z 原因细分）、A5 生效条件、B4 标记偏差、B1/C7/C8 新口径 | 见验收反馈第 7 节的排序 |
-> | E-5 | `l4-tools/region` + `l5-commands/region`（新建/增添/擦除/洞） | 能画地块、挖洞、擦除 |
+> | E-4.1 | ✅ **全部完工**（2026-12-05 用户确认）：选择内置节点、段/区域平移、吸附、弧把手接管、360 独立、简化贝塞尔、虚拟节点（D21）、X/Z + `Project.pins` v6（D22）；初版验收 19/31 的缺口已由 E-4.2 四轮返修逐条关闭 | [清单](changes/2026-12-03-E线-E4.1-Bug清单与规范修订.md) / [实现报告](changes/2026-12-03-E线-E4.1-实现.md) / [验收反馈](changes/2026-12-03-E线-E4.1-验收反馈.md) |
+> | E-4.2 | ✅ **四轮返修全部关闭**（D24–D34）：A2 / A5 / B4 / C1 / 闭合路 / P2–P5 / B1 段拖动 / C7 圆模式 / C8 简化 / B-3 删错点 / 拆分与合并保外观；活跃 bug **0 条** | CDP 52 PASS / 0 FAIL |
+> | E-5 | ◐ **功能完工 + 修复批 9/12**：E-5.0–E-5.3 + 收尾（D36/D38）+ 地块调试信息已完成；第 2 轮验收（`E5-B1…B12`，见 [活跃Bug清单](活跃Bug清单.md)）**组 0 / 组 1 / 组 2 已关闭 9 条**（含 D46 命中口径、D47 曲线口径、**D48/D49 入口合法化**）；剩 B7 / B11（组 3）与 B6、B8 伴随项 | **能画地块、并入、`Alt` 挖洞、圆模式、改子级/点型/手柄；非法形状提交时自动拆块、洞反转的填充点得中**；拆分（两块独立 Region）与删点钳制手柄待组 3 |
 > | E-6 | `l4-tools/{box-select,rail,poi,text,measure}` + `l6-ui/panels` | 功能齐 |
 > | E-7 | 连接/断开 + heal（D14，依赖 provenance 形状）+ 收尾 | 修路的"接头"闭环 |
 >
@@ -277,7 +252,65 @@
 - [x] `l4-tools/assumed-decorate.js` 选中高亮 / 框选预览 / 多选手柄 / 吸附与虚拟节点标记（**临时**，波次 2 由 `l2-scene/decorate.js` 取代） · l4-tools · 2026-12-03
 - [x] `l4-tools/{pen,pen-arc,pen-draft}.js` 钢笔（草稿栈 / 吸附 12px / 点击拖动出曲线 / 圆模式 R·Ctrl·360° / 续绘·合并·闭合 §9–§10；E-4.1 拆分件） · l4-tools · 2026-12-03
 - [x] `l4-tools/node-edit.js` **选择工具内部控制器**（手柄 / 右键插删点·菜单 / `C`·`S` / 右键+左键切点型 §6.5–6.7；不再是独立工具） · l4-tools · 2026-12-03
-- [ ] `l4-tools/region.js` 区域（新建/增添/擦除/洞） · l4-tools
+- [x] `l4-tools/region.js` 地块工具（恒闭合 / 两个模式 / 画笔类型 / 圆模式 / 草稿栈）+ `l4-tools/draft-kernel.js`（与钢笔共用的绘制内核）+ `l4-tools/region-snap.js`（只吸本块环边） · l4-tools · 2026-12-05
+- [x] 地块**子级**：地址"环上的边"（`@k0h1s3`）+ 命中产边与手柄 + 框选落子级 + `Del` 删点·删边（删完清选区）+ 拖角·拖边 · l4-hit/l4-tools/l5-commands · 2026-12-05
+- [x] `l4-tools/node-edit.js` 的**地块分支**（右键插点 / 简化 / `S`·`C` / 拖手柄 / 右键+`Alt` 删角；几何拾取拆到 `l4-tools/node-edit-region.js`） · l4-tools · 2026-12-05
+- [x] **地块的调试信息**（D26 增补）：画布上每个地块 / 每条环 / **每个角 / 每条边**（`#i`·`h0#i`·`k1#i` / `s{i}`·`h0s{i}`·`k1s{i}`）+ 面板「地块」段（每块 + 每条环节点数）+ `__neo.debug().regions[].rings`（环地址 / 逐点坐标 / 逐边地址）；顺带修掉"悬停命中永不生效" · l4-tools/l6-ui/l4-hit · 2026-12-05
+- [~] **E-5 第 2 轮验收 11 条 + 追加 B12**（`E5-B1…B12`）—— 见 [验收反馈](changes/2026-12-05-E线-E5-验收反馈.md)：
+      **组 0 / 组 1 / 组 2 已关闭 9 条**（B1 / B2 / B3 / B4 / B5 / B8 的预览口径 / B9 / B10 的曲线口径 + 合法化 / B12）；
+      剩 **B7 / B11（组 3）** 与 **B6（用户"等下"）**、B8 的伴随项（D40 记一次口径） · l4-hit/l4-tools/l6-ui · 2026-12-05
+
+#### E-5 修复批（11 条 + B12）· **顺序**（2026-12-05 定，口径见 **D45 / D48**）
+
+> 口径已全部拍板：**不做 A（交点交互）**；非法形状**在提交时**合法化（检测 → 动态 `clipper-lib` 拆块 → 提示 + 可撤销）；
+> **D48 追加**：合法化**挂到所有结构编辑提交**（拖角/拖边/拖手柄/删点/插点/点型/布尔/收尾），
+> 且"洞反转出来的填充"在任何时候都必须**点得中**（B12，组 2.0 前置）。
+> 按四组顺序做，每组做完跑一次全量验收（单测 + 两个 e2e + build）。
+
+**组 0 · 纯 bug（先做，不动口径）—— ✅ 2026-12-05 完成（单测 1012、`e2e-e5-region` 38/0）**
+- [x] `E5-B2` 光标/平移：`select.status()` 的 CSS 光标改名 `cursorCss`（屏幕点仍叫 `cursor` / `cursorScreen`）；`idleCursor()` 只认字符串；`pan` 在 `pointerup` 丢失时（window 捕获兜底 / `pointermove` 里 `buttons===0` 自愈 / 只有 1 或 0 号键才结束）· l6-ui/l4-tools · 2026-12-05
+- [x] `E5-B9` 草稿闭合：点回起点（吸附 `start` 且 ≥3 点）→ `locked=true`、**不落重复点**、无橡皮筋、不再接受新点；右键 = 解锁（不再顺手删点）· l4-tools · 2026-12-05
+- [x] `E5-B8` 模式：`Alt` 的 keydown/keyup 都同步 `lastModifiers` 并重画；**红 = 减（有目标时）、绿 = 加**（`#E5484D` / `#2E7D32`）；提交与预览同源 · l4-tools · 2026-12-05
+
+**组 1 · 曲线口径（B1 / B3 / B4 / B5 / B10 的根）—— ✅ 2026-12-05 完成（单测 1024、`e2e-e5-region` 43/0、build 263.13 kB）**
+- [x] 新模块 `l0-geom/region-curve.js`：`flattenCurvedRing`（逐段细分 + 每个采样点带 `{seg,t}` 溯源）/ `curveRegionSource` / `curveRingSource` / `mergeCurveSources` / `restoreCurveHandles`（**逐边**溯源 → de Casteljau 切出子曲线 → 新交点与老节点都保形）· l0-geom · 2026-12-05
+      > 展平容差 = `CURVE_TOLERANCE` 1e-4 km（10 cm）；直线段只落端点、**手柄自指**（不把直线写成两个共线手柄）。
+      > run 必须从"断开处"起扫（布尔输出的起点是任意的）—— 从任意点起扫会把同一条曲线劈成首尾两段、转角手柄被截短 1/4（实测抓到）。
+- [x] 布尔改走曲线口径：`l5-commands/region.js · booleanRegion / booleanRegions` 用曲线源（目标 + 草稿一起溯源，草稿的曲线也能还原）；`l4-tools/region.js` 的并入/挖掉面积预览同源 · l5-commands/l4-tools · 2026-12-05
+- [x] 命中改走曲线口径：`regionFillBlock` 在**屏幕空间**展平（0.25 px）、`featureHitsRect` 按世界展平（0.25/scale）；`polygon.js` 的弦版 `regionToGeometry / handleIndexFromRings / restoreHandles` 一并删除（不留两套口径）· l4-hit/l0-geom · 2026-12-05
+- [x] **B1 的选定口径（D46）**：要素级"面内按展平曲线 + **环边 6px 也算命中**"，子级优先级 手柄 → 节点 → 边 → 面 · l4-hit · 2026-12-05
+- [x] 验收：B4 鼓包点得中（真浏览器：曲线内/弦外/离边 25px 的点 → 选中）；B3 洞跨出主环后曲线右侧点得中；B5 删角后新段鼓包点得中；B10 面积守恒（`region_1` 交集包框：16.6204 → 16.6204，点数 4→4，`stats.curves=4`）· 2026-12-05
+
+**组 2 · 合法化（B10 第二半 + B12 + "难以言状"形状）—— ✅ 2026-12-05 完成（单测 1060、`e2e-e5-region` 50/0、`e2e-e4-1` 52/0、build 277.85 kB + clipper 按需 chunk 99.91 kB）**
+
+> **为什么做**：组 1 把"面"改成展平曲线后，画面（evenodd 贝塞尔）与命中/布尔同源；
+> 但**非法形状**（自交 / 洞探出主环 / 副块穿越）仍然能落库 —— 拖洞拖成麻花时 outside 那段被 evenodd 填上，
+> 既没有"合法块"的语义，也还点不中（B12）。组 2 把这类形状**在提交时**拆成合法块，并先补掉 B12。
+> 口径落地与实测数字见 [`changes/2026-12-05-E线-E5-组2-合法化.md`](changes/2026-12-05-E线-E5-组2-合法化.md)、**D49**。
+
+- [x] **组 2.0（前置）B12：洞反转出来的填充必须可选** —— `regionFillBlock` 同时记 `holeOwner`（包含该点的**洞**环所属块号）；`inside && block === -1` 时先取 `holeOwner`、没有才退到"离点最近的外环块号"（展平折线上的距离）· l4-hit · 2026-12-05
+      单测：主环 + 探出的洞 → 探出段内部 `hitTest(...).hit` 是 `{type:'area', kind:'region'}`、`regionFillBlock` 返回 `0`（`@k0`）
+- [x] **组 2.1** `l0-geom/region-legal.js`：`detectRegionIllegal(region)`（同步、零依赖）= 环自交（**展平曲线**上线段两两求交、跳过相邻段、命中早退）+ 洞越出所属块 / 洞×洞 + 副块穿越·重叠·圈洞；"块被盖住"按 **evenodd 层数**判 · l0-geom · 2026-12-05
+- [x] **组 2.2** 同模块 `legalizeRegion(region)`（异步）：先按 D47 展平 → `Clipper.SimplifyPolygons(paths, pftEvenOdd)` → 扁平 `Paths` 按**嵌套层数**拼回 `MultiPolygon` → `geometryToParts` → `restoreCurveHandles` → 剔碎屑 → **面积接受判据**（扫描线 evenodd 面积差 ≤2%，超过就整块不动）；`await import('clipper-lib')` + 模块级缓存 · l0-geom · 2026-12-05
+- [x] **组 2.3** 落库通道：`l5-commands/region.js · replaceRegionParts`（**同步纯函数、1 步**；没给的 `pieces`/`holes` 删掉）· l5-commands · 2026-12-05
+- [x] **组 2.4** 挂载（D48 拍板 1）：`l5-commands/region-settle.js · withRegionSettle` 在**装配层**拦 `dispatch` / `commitTransaction`（逐个工具挂必然漏；事务中不拆块；期间项目又变了就重排，最多 3 次）；工具侧只保留**布尔前的闸门**（`region.js · repairGate`，放在算相交面积之前）+ 状态栏一句话提示 · l5-commands/l4-tools/l6-ui · 2026-12-05
+- [x] **组 2.5 验收门**：蝴蝶结 → **2 块 3+3 点、面积 2.000 守恒、在交点相接**；洞探出主环 → 面积 11.99→12.00、缺口 + 真洞、探出段不丢；洞整体拖出去 → 副块 `k1`、面积 20 守恒；**拖手柄拖成自交** → 拆完 4 点仍有 4 个曲线手柄；`Ctrl+Z` 两次回到操作前；`e2e-e5-region` **+7 条**（含 B12 真浏览器点中、闸门）；体积：合法路径**没有 clipper 请求**、主包 277.85 kB（+14.72 kB 全是新代码）、clipper 单独 chunk 99.91 kB · 全部 · 2026-12-05
+
+**组 3 · 交互补全（口径已定）**
+- [ ] `E5-B7` 拆分：地块连续环边 → **两个独立 Region**（原 id/名给"含原主环起点"那块；新块新 id；洞/副块按代表点归属；不连续 / 全选拒绝；`Ctrl+Z` 一步）
+- [ ] `E5-B11` 删点反转：新段会反向/打结时**钳制**两侧手柄（判据：控制多边形自交或切线掉头）—— **同时改 D36 的口径说明**
+- [ ] `E5-B6`：用户说"等下"，保持 6 px
+
+**验收门（每组都过）**：`npx vitest run` 全绿（当前 **1060**） · `e2e-e5-region` **50/0**（要覆盖 B2/B8/B9/B10/B12；B11/B7 等组 3 落地后再加）· `e2e-e4-1` **52/0** · `vite build` 主包不因 clipper 变大（合法路径不得出现 clipper chunk）
+
+- [ ] **E-5.4** 长任务：布尔 / 简化 / 框选的进度与取消（状态栏内联 + `Esc`） · l4-tools/l6-ui · **挂起 → UI 第三档（D37.2）**
+- [x] `l5-commands/region.js` 地块命令（新建 / 并入 / 差集 / 交集 / 多选布尔 / 删环 / 删点·删边 / 简化 / 插点 / 手柄 / 点型；同类型守卫、空结果删块、`holes` 对齐） · l5-commands · 2026-12-05
+- [x] **存档 v7**：地块 JSON 只认 `type`（删 `preset/z/typeIndex/closed/stroke`）+ `migrate` 拒绝 v≤6 + 样本/测试/生成器全部升版 · l0-model · 2026-12-05
+- [x] `l0-geom/polygon.js` 环编辑与手柄回溯（`removeRingPoints` / `handleIndexFromRings` / `restoreHandles`）· l0-geom · 2026-12-05
+- [x] **地块简化按 D36 落地**：删 `simplifyRegionRing` / `simplifyKeptIndices`，菜单「简化」= `removeRegionPoints(id, target, [index])`（一次一个、不看误差）· l0-geom/l5-commands · 2026-12-05
+- [x] **地块包围盒改成控制点凸包**（`worldBBoxOf`）：外凸手柄原先落在盒外 64px、粗筛 6px 抓不到（端到端抓到的真 bug） · l4-hit · 2026-12-05
+- [x] **框选取消上限**（删 `BOX_SELECT_LIMIT` 与拒绝分支、`normalizeSelection` 改 Map 索引） · l4-hit/l4-tools · 2026-12-05
+- [x] `l4-tools/region.js` 的子级**收尾**：`node-edit` 分支（插点 / 简化 / 点型 / 手柄 / 右键+`Alt` 删角）—— 见上面那条 · l4-tools + l4-hit · 2026-12-05
 - [ ] `l4-tools/rail.js` 铁路 · l4-tools
 - [ ] `l4-tools/poi.js` POI · l4-tools
 - [ ] `l4-tools/text.js` 文字注记 · l4-tools
@@ -286,11 +319,11 @@
 - [x] `l5-commands/common.js` 通用命令（移动要素 / 移动节点 / 删除；锁定跳过、结构共享） · l5-commands · 2026-12-03
 - [x] `l5-commands/road.js` 道路命令（拆分 / 合并 / 反转 / 简化）；草稿提交拆到 `road-draft.js`（E-4.1） · l5-commands · 2026-12-03
 - [x] `l5-commands/{ranges,junction,road-nodes,road-delete,pins,virtual,road-draft}.js` 区间映射（§10.6 唯一一份）/ junction 下标同步（D20）/ 点级编辑 / §10.0 连通分量删除 / pin 下标同步（D22）/ `X`·`Z` / 草稿落库 · l5-commands · 2026-12-03
-- [ ] `l5-commands/region.js` 区域命令（布尔/洞/多块） · l5-commands
+- [x] `l5-commands/region.js` 的**子级编辑接线**（命令已有；工具层的边条目 + `Del` / 拖动已在 E-5.3 接上） · l5-commands · 2026-12-05
 - [ ] `l5-commands/rail.js` 铁路命令 · l5-commands
 - [x] `l5-store/index.js` 状态中心（`project` 唯一持有者，B6）+ 事务（拖拽 = 1 步）+ 撤销/重做 + 过滤器二级粘住 + 吸附开关；**自动保存 ❌** 按规范 §0.6 不在本批 · l5-store · 2026-12-03
 - [x] `l6-ui/bus.js` 事件总线（`state` / `action` 两个临时频道） · l6-ui · 2026-12-03
-- [x] `l6-ui/toolbar.js` 工具栏（选择 / 钢笔 / 撤销 / 重做 / 放大 / 缩小 / 适合画面；E-4.1 删「节点」） · l6-ui · 2026-12-03
+- [x] `l6-ui/{shell,rail,optionsbar,dock,commands,icons}.js` 界面骨架（五区栅格 / 命令表 / SVG 图标 / 右栏分组；取代 `toolbar.js`） · l6-ui · 2026-12-05
 - [x] `l6-ui/statusbar.js` 状态栏（选区摘要 / 吸附 / 拖动中 / 工具提示） · l6-ui · 2026-12-03
 - [x] `l6-ui/input.js` 输入接线（指针 / 右键按下·抬起 / 键盘 / 空格·中键平移 / 悬停重画；滚轮留在 main） · l6-ui · 2026-12-03
 - [x] `l6-ui/menu.js` 右键小菜单（添加节点 / 简化 / 反转；E-4.1 新增） · l6-ui · 2026-12-03
@@ -361,8 +394,8 @@
 | `l2-scene` | types / build / sort / cull / decorate | `types.js`（+ 临时 `fake-build.js`） | 1/5 |
 | `l3-backend` | canvas / svg / bitmap | `canvas.js` + `text-path.js`（D13 的逐字，拆分件）+ `svg.js` + `bitmap.js` | **3/3 + 1** |
 | `l4-hit` | index | `index.js` + `selection.js` + `features.js` + `address.js` + `geometry.js` + **`virtual.js`（E-4.1）** | **6 个** |
-| `l4-tools` | index + 9 个工具 | `index.js` + select（+ move/drag/actions 拆分件）+ pen（+ arc/draft 拆分件）+ node-edit（内部控制器）+ box-select + snap + assumed-decorate；**region / rail / poi / text / measure 未做** | **7 个 + 4 拆分件** |
-| `l5-commands` | index + road / region / rail / common | `common` + `road` + `road-draft` + `road-nodes` + `road-delete` + `ranges` + `junction` + `pins` + `virtual`；**index / region / rail 未做** | **4/5 + 6** |
+| `l4-tools` | index + 9 个工具 | `index.js` + select（+ move/drag/actions 拆分件）+ pen（+ arc/draft 拆分件）+ node-edit（内部控制器 + `node-edit-region` 地块分支）+ box-select + snap + assumed-decorate + region（+ region-snap、draft-kernel）；**rail / poi / text / measure 未做** | **8 个 + 6 拆分件** |
+| `l5-commands` | index + road / region / rail / common | `common` + `road` + `road-draft` + `road-nodes` + `road-delete` + `ranges` + `junction` + `pins` + `virtual` + `region`；**index / rail 未做** | **5/5 + 6** |
 | `l5-store` | index | `index.js` | **1/1** |
 | `l6-ui` | bus / panels / dialogs / toolbar | `bus` + `toolbar` + `statusbar` + `input` + `menu`；**panels / dialogs 未做** | **5 个** |
 
@@ -395,5 +428,5 @@
 - **E-4.1 留下的三条缺口**（不是 bug，按决策刻意不做）：
   - **E-7 heal 未做**：删 junction 成员只移除引用，不按 `inserted.t` 反算原曲线；`Z` 只精确还原**自己插的那个点**；
   - **虚拟节点求交逐对全量**（带光标/单路包围盒预筛）：10 万要素要接 `l0-spatial`（波次 2）；
-  - **区域未接 §10.0**：`region` 条目的 `Del` / 拆块 / 洞属 E-5。
+  - ~~**区域未接 §10.0**：`region` 条目的 `Del` / 拆块 / 洞属 E-5~~ → **E-5 已接**（`Del` = 删点 / 删边 / `Alt+Del` 全删，D35.6）
 - 本次改动**尚未 git 提交**（`git status` 里是 M / ??；提交时别漏 `docs/changes/images/*.png`、`tools/*.html` 与 `tools/e2e-e4-1.mjs`）

@@ -41,7 +41,7 @@ function road(id, list, over = {}) {
 
 function project(roads, pins = []) {
   return {
-    version: 6,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads,
@@ -60,18 +60,18 @@ function project(roads, pins = []) {
 
 const apply = (command, p) => command.apply(p)
 
-describe('P5 存档 v6：pins 迁移', () => {
-  it('空工程就是 v6 且 pins = []', () => {
+describe('P5 存档 v7：pins 迁移', () => {
+  it('空工程就是 v7 且 pins = []', () => {
     const empty = createEmptyProject({ name: 'x' })
-    expect(PROJECT_VERSION).toBe(6)
-    expect(empty.version).toBe(6)
+    expect(PROJECT_VERSION).toBe(7)
+    expect(empty.version).toBe(7)
     expect(empty.pins).toEqual([])
     expect(projectStats(empty).pins).toBe(0)
   })
 
-  it('v5 存档 migrate → version 6、pins []、junctions 原样保留', () => {
-    const v5 = {
-      version: 5,
+  it('缺 pins 的存档 migrate → 补 pins []、junctions 原样保留', () => {
+    const raw = {
+      version: 7,
       crs: { type: 'local', scale: 1 },
       extent: { width: 10, height: 10 },
       roads: [road('road_1', [n(0, 0), n(2, 0)])],
@@ -82,10 +82,10 @@ describe('P5 存档 v6：pins 迁移', () => {
       styles: [],
       basemaps: [],
       junctions: [{ id: 'junction_1', level: 0, members: [{ road: 'road_1', node: 0 }, { road: 'road_1', node: 1 }], inserted: [] }],
-      meta: { name: 'v5', created: 0, modified: 0 },
+      meta: { name: 'v7', created: 0, modified: 0 },
     }
-    const out = migrate(v5)
-    expect(out.version).toBe(6)
+    const out = migrate(raw)
+    expect(out.version).toBe(7)
     expect(out.pins).toEqual([])
     expect(out.junctions).toHaveLength(1)
   })
@@ -93,7 +93,7 @@ describe('P5 存档 v6：pins 迁移', () => {
   it('坏 pin / 悬空 pin 在迁移时剔除并计数', () => {
     const raw = {
       ...project([road('road_1', [n(0, 0), n(2, 0)])]),
-      version: 5,
+      version: 7,
       pins: [{ road: 'road_1', node: 1, t: 0.5 }, { road: 'road_9', node: 0, t: 0.5 }, { nope: true }],
     }
     const out = migrate(raw)

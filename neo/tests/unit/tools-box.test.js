@@ -23,7 +23,7 @@ const VIEW = createView({ scale: 200, baseX: 0, baseY: 0, offsetX: 0, offsetY: 0
 
 function makeProject() {
   return {
-    version: 4,
+    version: 7,
     roads: [road('road_1', [n(0, 0), n(2, 0)]), road('road_2', [n(0, 1), n(2, 1)])],
     regions: [],
     rails: [],
@@ -56,7 +56,7 @@ describe('applyBoxSelect：几何 + 集合运算（2026-12-04：框选产出点 
       selection: selectionOf(featureEntry('road', 'road_2')),
       modifiers: { ctrl: true },
     })
-    expect(result.rejected).toBe(false)
+    expect(result.rejected).toBeUndefined()
     expect(result.selection.level).toBe('sub')
     expect(result.selection.entries).toEqual([segmentEntry('road', 'road_1', 0)])
     expect(result.count).toBe(1)
@@ -92,18 +92,16 @@ describe('applyBoxSelect：几何 + 集合运算（2026-12-04：框选产出点 
     expect(intersect.selection.entries).toEqual([])
   })
 
-  it('超过上限 → rejected（不进部分结果）', () => {
+  it('没有上限：框住多少收多少（E-5 定稿删掉 rejected 分支）', () => {
     const result = applyBoxSelect({
       project,
       view: VIEW,
       rect: { minX: 0, minY: -20, maxX: 400, maxY: 220 },
       selection: selectionOf(featureEntry('road', 'road_1')),
       modifiers: { ctrl: true },
-      limit: 1,
     })
-    expect(result.rejected).toBe(true)
-    expect(result.reason).toBe('limit')
-    expect(result.selection.entries).toEqual([featureEntry('road', 'road_1')])
+    expect(result.rejected).toBeUndefined()
     expect(result.count).toBe(6) // 2 条路 ×（2 个点 + 1 段）
+    expect(result.selection.entries).toHaveLength(6)
   })
 })

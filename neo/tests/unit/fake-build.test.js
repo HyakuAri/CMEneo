@@ -140,7 +140,7 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
 
   it('区域：area item 常态无描边，洞走 subpaths', () => {
     const p = migrate({
-      version: 3,
+      version: 7,
       roads: [],
       regions: [
         {
@@ -164,7 +164,7 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
 
   it('铁路：dash 原样带进 style', () => {
     const p = migrate({
-      version: 3,
+      version: 7,
       roads: [],
       regions: [],
       rails: [
@@ -180,7 +180,7 @@ describe('假 Scene：结构断言（第 8 章"三层判定"的第一层）', ()
 
   it('POI：icon item 用锚点坐标，没有图片时也有稳定 key', () => {
     const p = migrate({
-      version: 3,
+      version: 7,
       roads: [],
       regions: [],
       rails: [],

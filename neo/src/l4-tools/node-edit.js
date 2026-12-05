@@ -9,17 +9,28 @@
  * | 手势 | 行为 |
  * |---|---|
  * | 左键按在手柄上（子级 + **单选一个点**） | 拖手柄（默认对称等长，`Alt` 只动这一侧，B2） |
- * | 右键 + Shift | 在选中路上投影插点（`insertNodeAtT` 保形） |
- * | 右键 + Alt | 删 6px 内最近的点（走 §10.0 的连通分量删除） |
+ * | 右键 + Shift | 在选中要素上投影插点（道路 `insertNodeAtT` 保形 / 地块 `insertRegionPoint`） |
+ * | 右键 + Alt | 删 6px 内最近的点（道路走 §10.0 的连通分量删除；地块走 `removeRegionPoints`） |
  * | **右键按住 + 左键** | 角点 ⇄ 平滑点；这次右键不再弹菜单（A2） |
  * | 右键（无修饰，抬起时） | 小菜单：添加节点 / 简化（删光标那个点）/ 反转（A4） |
  * | `C` / `S` | 切点型（键盘兜底；`C` 对角点幂等，A5） |
+ *
+ * **道路与地块按 `entry.kind` 分流**（E-5 收尾）：手势状态机只有一套，环的拾取（多条环、
+ * `{ring, hole}`）与地块的三条命令在 `./node-edit-region.js`。菜单项按要素不同：
+ * 道路 3 项（添加节点 / 简化 / 反转），地块 2 项（添加节点 / 简化 —— 地块没有方向）。
  *
  * 节点的**拖动**不在这里：选择工具的拖动计划已按共享节点组处理（§6.6 ①/②），
  * 这里只负责"手柄是绝对坐标"这类真正的节点级编辑，避免两份拖动逻辑。
  *
  * ── 依赖方向 ────────────────────────────────────────────────────
  * 与 select 一致：**不 import 任何 l5 模块**，`ctx` / `commands` 由装配层注入。
+ *
+ * ── 为什么不拆（623 行 > 600，D37.1）────────────────────────────
+ * 右键手势（按住 / 组合键 / 抬起才弹菜单）、手柄拖动（事务 / `Shift` 精细 / `Esc` 回滚）与
+ * "点型切换"是**一套状态**：`right`、`drag`、`last` 三个变量在三者之间来回读写。
+ * 地块那一半（多条环的拾取 + 三条地块命令）已经拆到 `node-edit-region.js`（236 行），
+ * 剩下的都是这套手势机本身；再拆只会让每个手势跨文件改两处。距 700 硬上限还有空间，
+ * 下次要加东西前先看 `node-edit-region.js` 能不能吃下（那边是纯函数，好扩）。
  */
 
 import { closestPoint } from '../l0-geom/bezier.js'
@@ -27,6 +38,7 @@ import { getNode, nodeCount } from '../l0-model/nodes.js'
 import { hitTest } from '../l4-hit/index.js'
 import { entriesEqual, nodeEntry } from '../l4-hit/selection.js'
 import { handleDecorations } from './assumed-decorate.js'
+import { createRegionNodeEditor } from './node-edit-region.js'
 import { toScreenPoints } from './snap.js'
 
 const ANGLE_STEP = Math.PI / 12
@@ -108,6 +120,31 @@ export function createNodeEditor(options) {
     }).hit
   }
 
+  /** E-5：地块那一半（多条环的拾取 + 三条地块命令） */
+  const regionEdit = createRegionNodeEditor({ ctx, commands, getView, setHint, onOverlayChange, onRequestMenu })
+
+  /** 地块条目的 `{ring, hole}` 目标（道路条目没有这两段） */
+  function ringTargetOf(entry) {
+    return { ring: Number.isInteger(entry?.ring) ? entry.ring : 0, hole: entry?.hole === undefined ? null : entry.hole }
+  }
+
+  /** 手柄 / 点型按 `entry.kind` 分流到道路或地块命令（两条路的签名不同） */
+  function applyHandles(entry, handles) {
+    if (entry?.kind === 'region') {
+      if (typeof commands.setRegionHandles !== 'function') return null
+      return ctx.dispatch(commands.setRegionHandles(entry.id, ringTargetOf(entry), entry.node, handles))
+    }
+    return ctx.dispatch(commands.setHandles(entry.id, entry.node, handles))
+  }
+
+  function applyNodeTypeOf(entry, type) {
+    if (entry?.kind === 'region') {
+      if (typeof commands.setRegionNodeType !== 'function') return null
+      return ctx.dispatch(commands.setRegionNodeType(entry.id, ringTargetOf(entry), entry.node, type))
+    }
+    return ctx.dispatch(commands.setNodeType(entry.id, entry.node, type))
+  }
+
   /** 选区里**恰好一个节点条目**（手柄只对单选开放，A7 / §13-4b） */
   function singleNodeEntry() {
     const entries = state().selection.entries ?? []
@@ -120,6 +157,27 @@ export function createNodeEditor(options) {
     const s = state()
     for (const entry of s.selection.entries ?? []) if (entry.kind === 'road') return entry.id
     return null
+  }
+
+  /** 选区里第一块地（要素级或它的某个角 / 边都算；E-5 收尾） */
+  function selectedRegionEntry() {
+    const s = state()
+    for (const entry of s.selection.entries ?? []) {
+      if (entry?.kind !== 'region' || !entry.id) continue
+      if ((s.project.regions ?? []).some((region) => region?.id === entry.id)) return entry
+    }
+    return null
+  }
+
+  /**
+   * 右键面 / 插点的目标：**优先路，其次地块**（两个都选中时按道路，与旧行为一致）。
+   * @returns {{kind:'road', id:string}|{kind:'region', id:string, entry:object}|null}
+   */
+  function editTarget() {
+    const roadId = selectedRoadId()
+    if (roadId) return { kind: 'road', id: roadId }
+    const entry = selectedRegionEntry()
+    return entry ? { kind: 'region', id: entry.id, entry } : null
   }
 
   function reset() {
@@ -159,7 +217,7 @@ export function createNodeEditor(options) {
       applied: { ...base },
       modifiers,
     }
-    setHint('拖手柄（默认两侧等长 · Alt 只动这一侧 · Ctrl 15° · Shift 精细）')
+    setHint('拖手柄：默认两侧等长，Alt 只动这一侧，Ctrl 15°，Shift 精细')
     onOverlayChange()
     return true
   }
@@ -186,7 +244,7 @@ export function createNodeEditor(options) {
         handles[drag.otherSide === 'in' ? 'iy' : 'oy'] = opposite.y
       }
     }
-    ctx.dispatch(commands.setHandles(drag.entry.id, drag.entry.node, handles))
+    applyHandles(drag.entry, handles)
     drag.applied = next
   }
 
@@ -219,12 +277,23 @@ export function createNodeEditor(options) {
   }
 
   function insertAt(screen) {
-    const target = projectionOnSelectedRoad(screen, '光标附近没有这条路的段')
+    const target = editTarget()
     if (!target) {
+      setHint('先选中一条路或一块地')
       onOverlayChange()
       return
     }
-    const { roadId, near } = target
+    // 地块：插点在"最近的环边"上（多条环，拾取交给 node-edit-region）
+    if (target.kind === 'region') {
+      regionEdit.insert(screen, target.entry)
+      return
+    }
+    const proj = projectionOnSelectedRoad(screen, '光标附近没有这条路的段')
+    if (!proj) {
+      onOverlayChange()
+      return
+    }
+    const { roadId, near } = proj
     ctx.dispatch(commands.insertPoint(roadId, near.from, near.t))
     setHint(`已插点：${roadId}@s${near.from} t=${near.t.toFixed(2)}`)
     onOverlayChange()
@@ -240,8 +309,14 @@ export function createNodeEditor(options) {
         const p = { x: road.points[i * 7], y: road.points[i * 7 + 1] }
         const sp = { x: (p.x - view().baseX) * view().scale + view().offsetX, y: (p.y - view().baseY) * view().scale + view().offsetY }
         const dist = Math.hypot(sp.x - screen.x, sp.y - screen.y)
-        if (dist <= NODE_RADIUS && (!best || dist < best.dist)) best = { road: road.id, node: i, dist }
+        if (dist <= NODE_RADIUS && (!best || dist < best.dist)) best = { kind: 'road', road: road.id, node: i, dist }
       }
+    }
+    // E-5：地块的角也参与"最近的那个"（同一个 6px、按距离取胜）
+    const ring = regionEdit.nearest(screen)
+    if (ring && (!best || ring.dist < best.dist)) {
+      regionEdit.remove(ring)
+      return
     }
     if (!best) {
       setHint('右键+Alt 删点：6px 内没有节点')
@@ -267,14 +342,19 @@ export function createNodeEditor(options) {
     return best
   }
 
-  /** 右键（无修饰）抬起 → 小菜单（A4）；没选中路就不弹 */
+  /** 右键（无修饰）抬起 → 小菜单（A4）；没选中路 / 地块就不弹 */
   function requestMenu(screen) {
-    const roadId = selectedRoadId()
-    if (!roadId || !onRequestMenu) {
-      setHint('右键：先选中一条路（菜单：添加节点 / 简化 / 反转）')
+    const edit = editTarget()
+    if (!edit || !onRequestMenu) {
+      setHint('右键：先选中一条路或一块地（菜单：添加节点 / 简化）')
       onOverlayChange()
       return
     }
+    if (edit.kind === 'region') {
+      regionEdit.menu(screen, edit.entry)
+      return
+    }
+    const roadId = edit.id
     const state0 = state()
     const road = (state0.project.roads ?? []).find((item) => item.id === roadId)
     if (!road) return
@@ -299,13 +379,13 @@ export function createNodeEditor(options) {
     items.push({
       id: 'simplify',
       label: !target
-        ? '简化（把光标放在要删的点上）'
+        ? '简化：光标放在要删的点上'
         : blocked
-          ? `简化（#n${target.node} 前后 level 不同 · 拒绝）`
-          : `简化（删掉 #n${target.node}）`,
+          ? `简化：第 ${target.node} 点前后 level 不同`
+          : `简化：删掉第 ${target.node} 点`,
       run: () => {
         if (!target) {
-          setHint('简化：把光标放在要删的那个点上（6px 内）')
+          setHint('简化：把光标放在要删的点上，6px 内')
           onOverlayChange()
           return
         }
@@ -324,7 +404,7 @@ export function createNodeEditor(options) {
         const after = (next.roads ?? []).find((item) => item.id === roadId)
         setHint(
           after
-            ? `已简化：删掉 ${roadId}#n${target.node}（${before} → ${nodeCount(after.points)} 点${after.closed ? ' · 仍是闭环' : ''}）`
+            ? `已简化：删掉 ${roadId}#n${target.node}，${before} 到 ${nodeCount(after.points)} 点${after.closed ? '，仍是闭环' : ''}`
             : `已简化：删掉 ${roadId}#n${target.node}（不足 2 点，整条路已删除）`,
         )
         onOverlayChange()
@@ -357,7 +437,7 @@ export function createNodeEditor(options) {
       Math.abs(node.oy - node.y) > 1e-9
     const type = hasHandles ? 'corner' : 'smooth'
     ctx.setSelection({ level: 'sub', entries: [entry], active: entry })
-    const next = ctx.dispatch(commands.setNodeType(entry.id, entry.node, type))
+    const next = applyNodeTypeOf(entry, type)
     setHint(next ? (type === 'smooth' ? '已切平滑点' : '已切角点') : '本来就是角点（无变化）')
     onOverlayChange()
     return true
@@ -370,7 +450,7 @@ export function createNodeEditor(options) {
       onOverlayChange()
       return
     }
-    const next = ctx.dispatch(commands.setNodeType(entry.id, entry.node, type))
+    const next = applyNodeTypeOf(entry, type)
     setHint(next ? (type === 'smooth' ? '已切平滑点' : '已切角点') : '没有变化')
     onOverlayChange()
   }

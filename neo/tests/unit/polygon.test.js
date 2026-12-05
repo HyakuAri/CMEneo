@@ -9,7 +9,6 @@ import {
   normalizeGeometry,
   normalizeRing,
   pointInRing,
-  regionToGeometry,
   ringArea,
   ringFromNodes,
   ringIsClockwise,
@@ -130,27 +129,9 @@ describe('stride 7 ↔ 环', () => {
   })
 })
 
-describe('Region → 图形', () => {
-  it('外环 + 副块 + 洞按 holes[i] 对齐', () => {
-    const region = {
-      points: ringNodes([[0, 0], [4, 0], [4, 4], [0, 4]]),
-      pieces: [ringNodes([[10, 10], [12, 10], [12, 12], [10, 12]])],
-      holes: [[ringNodes([[1, 1], [1, 2], [2, 2], [2, 1]])], [ringNodes([[10.5, 10.5], [11, 10.5], [11, 11], [10.5, 11]])]],
-    }
-    const geom = regionToGeometry(region)
-    expect(geom).toHaveLength(2)
-    expect(geom[0]).toHaveLength(2) // 外环 + 1 洞
-    expect(geom[1]).toHaveLength(2) // 副块 + 1 洞
-    expect(geometryArea(geom)).toBeCloseTo(16 - 1 + 4 - 0.25, 6)
-    expect(geometryInfo(geom)).toEqual({ polygons: 2, holeRings: 2, area: geometryArea(geom) })
-  })
-
-  it('空 / 无效 Region 返回空图形', () => {
-    expect(regionToGeometry(null)).toEqual([])
-    expect(regionToGeometry({ points: [] })).toEqual([])
-    expect(regionToGeometry({ points: ringNodes([[0, 0], [1, 1]]) })).toEqual([])
-  })
-})
+/* ============================================================
+ * 布尔运算
+ * ============================================================ */
 
 describe('布尔运算', () => {
   const a = SQ(0, 0, 1, 1)

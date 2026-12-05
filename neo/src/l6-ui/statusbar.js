@@ -1,9 +1,12 @@
 /**
- * l6-ui · 状态栏（选择摘要 / 吸附 / 拖动中 / 工具提示）
+ * l6-ui 状态栏
  *
- * `formatStatus(state, toolStatus)` 是**纯函数**（node 可测），DOM 只有 `createStatusbar` 那一层。
- * 显示内容全部来自 store + 工具自述，不自己算选区、不自己存吸附状态（面板只读 state）。
+ * 左侧是状态：选区摘要、吸附、拖动中、工具提示。
+ * 右侧是操作联想：此刻还能按什么得到结果。
+ * `formatStatus` 与 `nextStep` 都是纯函数，node 可测；DOM 只有 `createStatusbar` 那一层。
  */
+
+import { nextStep } from './next-step.js'
 
 function selectionSummary(selection) {
   const entries = Array.isArray(selection?.entries) ? selection.entries : []
@@ -20,41 +23,59 @@ function selectionSummary(selection) {
   return `选择：子级 ${bits.join(' / ') || '空'}`
 }
 
+const GAP = '　'
+
 /**
- * 状态栏一行文字。
+ * 状态栏左侧一行。
  * @param {object} state store.getState()
  * @param {{hint?:string, gesture?:string|null}} [toolStatus]
+ * @param {string} [notice] 临时提示（装配层给的一句话，如合法化"已自动拆成 2 块"）
  * @returns {string}
  */
-export function formatStatus(state, toolStatus = {}) {
+export function formatStatus(state, toolStatus = {}, notice = '') {
   const parts = [selectionSummary(state?.selection)]
   parts.push(`吸附 ${state?.snap === false ? '关' : '开'}`)
   if (state?.transaction) parts.push('拖动中')
   const hint = typeof toolStatus?.hint === 'string' ? toolStatus.hint : ''
   if (hint) parts.push(hint)
-  return parts.join(' · ')
+  if (typeof notice === 'string' && notice) parts.push(notice)
+  return parts.join(GAP)
 }
 
 /**
- * 挂载状态栏。
+ * 状态栏右侧的操作联想。
+ * @param {object} state
+ * @param {object} [toolStatus]
+ */
+export function formatNext(state, toolStatus = {}) {
+  const step = nextStep(state, toolStatus)
+  return step ? `下一步：${step}` : ''
+}
+
+/**
+ * 填充状态栏。
  * @param {{mount: HTMLElement}} options
  */
 export function createStatusbar({ mount }) {
   if (!mount) throw new Error('[statusbar] 需要 mount')
-  const el = document.createElement('div')
-  el.className = 'neo-statusbar'
-  el.setAttribute('role', 'status')
-  el.setAttribute('aria-live', 'polite')
-  mount.appendChild(el)
+  const main = document.createElement('span')
+  main.className = 'neo-status__main'
+  const next = document.createElement('span')
+  next.className = 'neo-status__next'
+  mount.append(main, next)
 
-  function update(state, toolStatus) {
-    el.textContent = formatStatus(state, toolStatus)
-    el.title = toolStatus?.hint || ''
+  function update(state, toolStatus, notice = '') {
+    main.textContent = formatStatus(state, toolStatus, notice)
+    const step = formatNext(state, toolStatus)
+    next.textContent = step
+    next.hidden = !step
+    mount.title = toolStatus?.hint || ''
   }
 
   function destroy() {
-    el.remove()
+    main.remove()
+    next.remove()
   }
 
-  return { el, update, destroy }
+  return { el: mount, main, next, update, destroy }
 }

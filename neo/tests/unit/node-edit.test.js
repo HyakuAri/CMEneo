@@ -53,7 +53,7 @@ function road(id, list, over = {}) {
 
 function makeProject(roads, junctions = [], pins = []) {
   return {
-    version: 6,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads,
@@ -176,7 +176,7 @@ describe('A4 右键小菜单（添加节点 / 简化 / 反转）', () => {
     tool.pointerUp({ x: 400, y: 0, button: 2, modifiers: {} })
     const { items } = onRequestMenu.mock.calls[0][0]
     const simplify = items.find((item) => item.id === 'simplify')
-    expect(simplify.label).toContain('#n2')
+    expect(simplify.label).toContain('第 2 点')
     simplify.run()
     const pts = roadOf(store, 'road_1').points
     expect(pts.length / 7).toBe(3)
@@ -194,7 +194,7 @@ describe('A4 右键小菜单（添加节点 / 简化 / 反转）', () => {
     tool.pointerUp({ x: 300, y: 0, button: 2, modifiers: {} })
     const { items } = onRequestMenu.mock.calls[0][0]
     const simplify = items.find((item) => item.id === 'simplify')
-    expect(simplify.label).toContain('把光标放在')
+    expect(simplify.label).toContain('光标放在')
     simplify.run()
     expect(store.getState().project).toBe(before)
     expect(store.storeStats().history.steps).toBe(0)
@@ -507,7 +507,7 @@ describe('B1 段拖动 = 只搬这一段和它两端的点；环边拖动 = 整�
     expect(store.storeStats().history.steps).toBe(1)
   })
 
-  it('拖区域环边 → 整个区域（含洞）同位移', () => {
+  it('拖区域环上的边 → 只动这条边的两个端点（E-5：与道路同一条口径）', () => {
     const region = {
       id: 'region_1',
       points: [n(0, 0), n(1, 0), n(1, 1), n(0, 1)].flat(),
@@ -549,13 +549,18 @@ describe('B1 段拖动 = 只搬这一段和它两端的点；环边拖动 = 整�
       getScene: () => null,
     })
     tool.activate()
-    store.setSelection(subSel({ kind: 'region', id: 'region_1', type: 'ring', ring: 0 }))
+    // 子级选中"环上的边"（seg 0 = (0,0) → (1,0)）；E-5 起环边不再是 `type:'ring'`
+    store.setSelection(subSel({ kind: 'region', id: 'region_1', type: 'segment', seg: 0, ring: 0 }))
     tool.pointerDown({ x: 100, y: 0, modifiers: {} })
     tool.pointerMove({ x: 100, y: 20, modifiers: {} })
     tool.pointerUp({ x: 100, y: 20, modifiers: {} })
     const next = store.getState().project.regions[0]
-    expect(next.points[1]).toBeCloseTo(0.1, 9)
-    expect(next.holes[0][0][1]).toBeCloseTo(0.3, 9) // 0.2 + 0.1
+    // 这条边的两个端点（#0 / #1）一起下移 0.1；其余点与洞一个字节不动
+    expect(next.points[1]).toBeCloseTo(0.1, 9) // #0.y
+    expect(next.points[8]).toBeCloseTo(0.1, 9) // #1.y
+    expect(next.points[7]).toBeCloseTo(1, 9) // #1.x 不变
+    expect(next.points[15]).toBeCloseTo(1, 9) // #2 (1,1) 的 y 不动
+    expect(next.holes[0][0][1]).toBeCloseTo(0.2, 9) // 洞不动
     expect(store.storeStats().history.steps).toBe(1)
   })
 })

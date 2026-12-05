@@ -51,7 +51,7 @@ function makeRoad(id, list, over = {}) {
 /** road_1 横在 y=0；road_2 横在 y=1（屏幕 200）；road_3 与 road_1 共享 (0,0) 且画在最上层 */
 function makeProject(over = {}) {
   return {
-    version: 4,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads: over.roads ?? [
@@ -101,7 +101,6 @@ function setup(over = {}) {
     },
     getView: () => view,
     getScene: () => scene,
-    boxLimit: over.boxLimit,
   })
   tool.activate()
   return { project, store, view, scene, tool }
@@ -344,14 +343,14 @@ describe('框选（§7：Ctrl 入口 / 4 档 / 上限；2026-12-04 起产出点 
     expect(store.getState().selection.entries.some((entry) => entry.id === 'road_2' && entry.type === 'segment')).toBe(true)
   })
 
-  it('超过上限 → 拒绝，选区不变', () => {
-    const { store, tool } = setup({ boxLimit: 1 })
+  it('没有上限：框住多少收多少（不再有拒绝分支）', () => {
+    const { store, tool } = setup()
     tool.pointerDown({ x: 50, y: -20, modifiers: { ctrl: true } })
     tool.pointerMove({ x: 250, y: 220, modifiers: { ctrl: true } }) // 框住 road_1 + road_2
     tool.pointerUp({ x: 250, y: 220, modifiers: { ctrl: true } })
 
-    expect(store.getState().selection.entries).toEqual([])
-    expect(tool.status().hint).toContain('已拒绝')
+    expect(store.getState().selection.entries.length).toBeGreaterThan(1)
+    expect(tool.status().hint).not.toContain('已拒绝')
   })
 })
 
@@ -612,5 +611,24 @@ describe('Ctrl+Alt：拆分选中的连续线段', () => {
     expect(sel.entries[0].type).toBe('segment')
     expect(sel.entries[0].id).toBe(out[1].id)
     expect(sel.entries[0].seg).toBe(0)
+  })
+})
+
+/* ============================================================
+ * B2：status() 的 CSS 光标必须单独一个键（它是字符串，不是屏幕坐标点）
+ * ============================================================ */
+
+describe('B2 status · `cursorCss` 是字符串、`cursor` 是屏幕点', () => {
+  it('两者不互相覆盖；default 时也是字符串', () => {
+    const { tool } = setup({ roads: [makeRoad('road_1', [n(0, 0), n(2, 0)])] })
+    const s0 = tool.status()
+    expect(typeof s0.cursorCss).toBe('string')
+    expect(s0.cursorCss).toBe('default')
+    expect(s0.cursor).toBe(null) // 还没移动过 → 没有屏幕点
+    tool.pointerMove({ x: 120, y: 80, modifiers: {} })
+    const s1 = tool.status()
+    expect(typeof s1.cursorCss).toBe('string')
+    expect(s1.cursor).toEqual({ x: 120, y: 80 })
+    expect(s1.cursorScreen).toEqual({ x: 120, y: 80 })
   })
 })

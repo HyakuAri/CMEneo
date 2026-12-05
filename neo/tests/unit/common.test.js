@@ -25,7 +25,7 @@ function road(id, list, over = {}) {
 
 function makeProject() {
   return {
-    version: 4,
+    version: 7,
     roads: [road('road_1', [[0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 1, 0, 1, 0]]), road('road_2', [[0, 1, 0, 0, 1, 0, 1], [1, 1, 0, 1, 1, 1, 1]], { locked: true })],
     regions: [
       {

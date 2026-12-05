@@ -177,11 +177,11 @@ export function createMoveController(env) {
     setHint(
       plan.kind === 'node'
         ? isFreeEndpoint(project, plan.anchor)
-          ? '移动中（Shift 精细 · Ctrl 15° · Alt 拆解 · 吸附：端点/端点 → 合并）'
-          : '移动中（内部点 / 环线点只吸端点，不吸线段）'
+          ? '移动中：Shift 精细，Ctrl 15°，Alt 拆解，吸附端点合并'
+          : '移动中：内部点与环线点只吸端点，不吸线段'
         : plan.kind === 'segment'
-          ? '移动线段（只搬这一段和它两端的点 · Ctrl 15° · Esc 回滚）'
-          : '移动中（Shift 精细 0.2× · Ctrl 方向固定 15° · Esc 回滚）',
+          ? '移动线段：只搬这一段和它两端的点，Ctrl 15°，Esc 回滚'
+          : '移动中：Shift 精细 0.2 倍，Ctrl 方向固定 15°，Esc 回滚',
     )
   }
 
@@ -516,7 +516,7 @@ export function createMoveController(env) {
           if (ctx.dispatch(commands.detachJunction(item.id, node))) detached += 1
         }
       }
-      setHint(detached ? `线段已移动（摘下 ${detached} 个路口引用 · Ctrl+Z 撤销）` : '线段已移动（Ctrl+Z 撤销）')
+      setHint(detached ? `线段已移动，摘下 ${detached} 个路口引用，Ctrl+Z 撤销` : '线段已移动，Ctrl+Z 撤销')
     } else if (plan.kind === 'feature') {
       // 移动拼接（2026-12-04 验收）：吸附到**另一个开口路的端点**才合并；
       // 吸附到线段 / 中间节点 = 默认虚拟节点，不在这里落库（松手后 D1 自然派生）。

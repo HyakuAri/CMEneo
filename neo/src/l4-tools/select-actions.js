@@ -68,6 +68,65 @@ export function createActions(env) {
   }
 
   /**
+   * 地块子级删除（E-5 定稿 §5）：**同一个原语**。
+   * - 选中**点** → 删这个点；
+   * - 选中**边** → 合并两端点 = 删掉这条边的后一个端点（保留前一个）；
+   * - 环 < 3 点 → 整条环消失（主块 → 删区域、洞 → 填回来），由命令层处理；
+   * - 删完**清空选区**（验收 H：下标会前移，不许静默指到另一个环）。
+   * @param {object[]} entries `kind:'region'` 的子级条目
+   * @returns {number} 改了几步
+   */
+  function deleteRegionEntries(entries) {
+    if (!commands.removeRegionPoints) return 0
+    // 按 (id / ring / hole) 分组；同一环里**按下标从大到小**删，前面的下标不会被打乱
+    const groups = new Map()
+    for (const entry of entries) {
+      if (!entry || entry.kind !== 'region') continue
+      const ring = entry.ring ?? 0
+      const hole = entry.hole ?? null
+      const key = `${entry.id}|${ring}|${hole ?? ''}`
+      let group = groups.get(key)
+      if (!group) groups.set(key, (group = { id: entry.id, ring, hole, nodes: [], segs: [] }))
+      if (entry.type === 'node' && Number.isInteger(entry.node)) group.nodes.push(entry.node)
+      if (entry.type === 'segment' && Number.isInteger(entry.seg)) group.segs.push(entry.seg)
+    }
+    if (!groups.size) return 0
+
+    ctx.beginTransaction('delete-region-points')
+    let changed = 0
+    for (const group of groups.values()) {
+      const region = (state().project.regions ?? []).find((item) => item?.id === group.id)
+      if (!region) continue
+      const ringPoints =
+        group.hole === null
+          ? group.ring === 0
+            ? region.points
+            : region.pieces?.[group.ring - 1]
+          : region.holes?.[group.ring]?.[group.hole]
+      const n = Array.isArray(ringPoints) ? Math.floor(ringPoints.length / 7) : 0
+      if (n < 3) continue
+      // 删边 = 删这条边的**后一个端点**（环恒闭合：`(seg + 1) % n`）
+      const indices = [...group.nodes, ...group.segs.map((seg) => (seg + 1) % n)]
+      const unique = [...new Set(indices)].sort((a, b) => b - a)
+      for (const index of unique) {
+        const before = state().project
+        ctx.dispatch(commands.removeRegionPoints(group.id, { ring: group.ring, hole: group.hole }, [index]))
+        if (state().project !== before) changed += 1
+      }
+    }
+    ctx.commitTransaction()
+    if (changed) {
+      ctx.setSelection({ level: 'feature', entries: [], active: null })
+      setHint(`已删除地块上的 ${changed} 个点（Ctrl+Z 撤销）`)
+    } else {
+      setHint('没有可删的东西')
+    }
+    onOverlayChange()
+    return changed
+  }
+
+
+  /**
    * `Delete` / `Backspace`（§10.0）：
    * - `Shift` = 整条要素；
    * - `Alt` = 只当前这条路（单选时；多选时退化为普通 Del）；
@@ -97,12 +156,27 @@ export function createActions(env) {
     const features = real.filter((entry) => entry.type === 'feature')
     const subRoad = real.filter((entry) => entry.kind === 'road' && entry.type !== 'feature')
     const subRail = real.filter((entry) => entry.kind === 'rail' && entry.type !== 'feature')
+    // E-5：地块的子级（角 / 环上的边）—— `Alt` 在环上没有"切断"的几何定义，等同全删（定稿 §5）
+    const subRegion = real.filter((entry) => entry.kind === 'region' && entry.type !== 'feature')
+    if (modifiers.alt && subRegion.length === entries.length) {
+      const unique = []
+      const seen = new Set()
+      for (const entry of subRegion) {
+        if (!entry || seen.has(entry.id)) continue
+        seen.add(entry.id)
+        unique.push(featureEntry(entry.kind, entry.id))
+      }
+      const changed = runSteps(featureDeleteSteps(unique))
+      setHint(changed ? `已删除 ${unique.length} 块地（闭合环没有"切断"，等同 Shift+Del）` : '没有可删的东西')
+      return true
+    }
     const scope = modifiers.alt && entries.length === 1 ? 'active' : 'all'
     const activeRoad = scope === 'active' ? activeRoadId() : null
 
     const steps = featureDeleteSteps(features)
     if (subRoad.length) steps.push(() => ctx.dispatch(commands.deleteEntries(subRoad, { scope, activeRoad })))
     if (subRail.length) steps.push(() => ctx.dispatch(commands.deleteEntries(subRail, { kind: 'rail' })))
+    if (subRegion.length) steps.push(() => deleteRegionEntries(subRegion))
     if (!steps.length) {
       setHint(virtuals ? '虚拟节点不可删（派生对象，D7）' : '没有可删的东西')
       return true

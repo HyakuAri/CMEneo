@@ -19,34 +19,53 @@ const SECTIONS = [
   ['drag', '#1D4ED8'],
   ['draft', '#7B3FA0'],
   ['roads', '#374151'],
+  ['regions', '#00695C'],
   ['refs', '#C2185B'],
   ['events', '#6B7280'],
 ]
 
+const SECTION_LABEL = {
+  head: '视图',
+  selection: '选择',
+  hover: '悬停',
+  snap: '吸附',
+  drag: '拖动',
+  draft: '草稿',
+  roads: '道路',
+  regions: '地块',
+  refs: '引用',
+  events: '事件',
+}
+
 export function createDebugPanel(options = {}) {
-  // 没有 `?debug=1` 就彻底不建：面板是一个 380px 的 DOM 层，会吞掉右下角的画布点击。
+  // 没有 `?debug=1` 就彻底不建：面板是一个 DOM 层，会吞掉画布点击。
   if (!isDebug()) return null
   const mount = options.mount ?? (typeof document !== 'undefined' ? document.body : null)
   if (!mount) return null
+  const inline = options.inline === true
   const el = document.createElement('div')
   el.id = 'neo-debug-panel'
-  el.style.cssText = [
-    'position:fixed',
-    'right:8px',
-    'top:56px',
-    'z-index:10',
-    'width:380px',
-    'max-height:calc(100vh - 80px)',
-    'overflow:auto',
-    'font:11px/1.45 ui-monospace,Consolas,monospace',
-    'color:#111827',
-    'background:rgba(255,255,255,.94)',
-    'border:1px solid #d1d5db',
-    'border-radius:6px',
-    'box-shadow:0 6px 24px rgba(0,0,0,.12)',
-    'padding:8px 10px',
-    'user-select:text',
-  ].join(';')
+  if (inline) {
+    el.className = 'neo-debug'
+  } else {
+    el.style.cssText = [
+      'position:fixed',
+      'right:8px',
+      'top:56px',
+      'z-index:10',
+      'width:380px',
+      'max-height:calc(100vh - 80px)',
+      'overflow:auto',
+      'font:11px/1.45 ui-monospace,Consolas,monospace',
+      'color:#111827',
+      'background:rgba(255,255,255,.94)',
+      'border:1px solid #d1d5db',
+      'border-radius:6px',
+      'box-shadow:0 6px 24px rgba(0,0,0,.12)',
+      'padding:8px 10px',
+      'user-select:text',
+    ].join(';')
+  }
   mount.appendChild(el)
 
   let frozen = false
@@ -59,7 +78,10 @@ export function createDebugPanel(options = {}) {
 
   function section(title, lines, color) {
     if (!lines.length) return ''
-    return `<div style="color:${color};font-weight:700;margin-top:6px">${title}</div>` + lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')
+    const head = inline
+      ? `<div class="neo-debug__title">${title}</div>`
+      : `<div style="color:${color};font-weight:700;margin-top:6px">${title}</div>`
+    return head + lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')
   }
 
   /**
@@ -68,7 +90,7 @@ export function createDebugPanel(options = {}) {
    */
   function update(data) {
     if (frozen) return
-    const html = SECTIONS.map(([key, color]) => section(key.toUpperCase(), data[key] ?? [], color)).join('')
+    const html = SECTIONS.map(([key, color]) => section(SECTION_LABEL[key] ?? key, data[key] ?? [], color)).join('')
     if (html === lastText) return
     lastText = html
     el.innerHTML = html

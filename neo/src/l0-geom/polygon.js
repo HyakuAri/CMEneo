@@ -12,6 +12,11 @@
  * 3. **脏数据防御**：输入环去重连续点、丢弃不足 3 个不同点的环、非有限坐标直接忽略；
  *    输出坐标量化到 1mm（`vector.roundCoord`），与存档精度一致。
  *
+ * ── 口径边界（E-5 组 1 起）────────────────────────────────────
+ * 本文件只认**节点弦**（`ringFromNodes` 只取 `[x,y]`，忽略手柄）。地块的**布尔与命中**
+ * 一律走 `region-curve.js`（先按贝塞尔展平、布尔后再用 de Casteljau 还原手柄），
+ * 这样"画面 / 命中 / 布尔"三处同口径（B1 / B3 / B4 / B5 / B10 的根因就在这里）。
+ *
  * ── 坑（第 10 章）─────────────────────────────────────────────
  * - 坑 13：`polygon-clipping` 是 CJS，**必须默认导入**（`import polygonClipping from 'polygon-clipping'`），
  *   具名导入拿到的是 `undefined`。这里在文件顶部就锁定这一点，测试里有一条断言守着。
@@ -153,35 +158,6 @@ export function ringToNodes(ring, z = 0, stride = STRIDE) {
   return nodes
 }
 
-/**
- * Region → MultiPolygon（外环 + 洞；pieces 与 holes 按 `holes[i] ↔ [points, ...pieces][i]` 对齐）。
- * @param {{points?:number[], pieces?:number[][], holes?:number[][][]}} region
- * @param {number} [stride]
- * @returns {MultiPolygon}
- */
-export function regionToGeometry(region, stride = STRIDE) {
-  if (!region) return []
-  const outer = ringFromNodes(region.points, stride)
-  if (outer.length === 0) return []
-  const holesOf = (index) => {
-    const list = Array.isArray(region.holes) ? region.holes[index] : null
-    if (!Array.isArray(list)) return []
-    const rings = []
-    for (const h of list) {
-      const r = ringFromNodes(h, stride)
-      if (r.length) rings.push(r)
-    }
-    return rings
-  }
-  const geometry = [[outer, ...holesOf(0)]]
-  const pieces = Array.isArray(region.pieces) ? region.pieces : []
-  pieces.forEach((piece, i) => {
-    const o = ringFromNodes(piece, stride)
-    if (o.length) geometry.push([o, ...holesOf(i + 1)])
-  })
-  return geometry
-}
-
 /* ============================================================
  * 度量
  * ============================================================ */
@@ -278,15 +254,74 @@ export function geometryInfo(geometry) {
 }
 
 /* ============================================================
+ * 环编辑（E-5；规范 §5 / §14.2）
+ *
+ * **手柄回溯不在这里**：布尔之后"把曲线手柄保形还原"要按展平曲线逐边溯源，
+ * 已独立到 `region-curve.js · restoreCurveHandles`（组 1 / B10；本文件只做节点弦的底座）。
+ * ============================================================ */
+
+/**
+ * 删点原语（**环的版本**；删点 / 删边 / 简化全部归一到它）。
+ *
+ * 为什么不用 `l0-model/nodes.removeNode`：那条原语守的是"一条路至少 2 个节点"，
+ * 而地块的环**不足 3 点就该整条消失**（规范 §5 / E-5 定稿"环 < 3 点 → 整条环消失"）。
+ * 幸存节点的手柄**原样保留** —— 于是 `prev → next` 的新段是
+ * `cubic(prev, prev.out, next.in, next)`，与删点（D27 / A7）同一条口径。
+ * ⚠ 新段会"掉头 / 打结"时（E5-B11），钳制规则在组 3 落地并**同时改 D36 的口径说明**；
+ * 在那之前这里保持"原样保留"（不要偷偷钳制）。
+ *
+ * @param {number[]} points stride 7 节点数组（环，**不存闭合重复点**）
+ * @param {Iterable<number>} indices 要删的下标
+ * @param {{stride?:number}} [options]
+ * @returns {{points:number[], removed:number, collapsed:boolean, dropped:number[]}}
+ *   `collapsed = true` 表示环已不足 3 点，`points` 为 `[]`（调用方负责"整条环消失"）
+ */
+export function removeRingPoints(points, indices, options = {}) {
+  const stride = Number.isInteger(options.stride) && options.stride > 0 ? options.stride : STRIDE
+  const n = Array.isArray(points) ? Math.floor(points.length / stride) : 0
+  const drop = new Set()
+  for (const index of indices ?? []) {
+    if (Number.isInteger(index) && index >= 0 && index < n) drop.add(index)
+  }
+  if (!drop.size) return { points: Array.isArray(points) ? points.slice(0, n * stride) : [], removed: 0, collapsed: n < 3, dropped: [] }
+
+  const out = []
+  for (let i = 0; i < n; i++) {
+    if (drop.has(i)) continue
+    for (let s = 0; s < stride; s++) out.push(points[i * stride + s])
+  }
+  const keptCount = n - drop.size
+  if (keptCount < 3) {
+    return { points: [], removed: drop.size, collapsed: true, dropped: [...drop].sort((a, b) => a - b) }
+  }
+  return { points: out, removed: drop.size, collapsed: false, dropped: [...drop].sort((a, b) => a - b) }
+}
+
+/** 一个地块的全部环（主块 / 副块 / 全部洞）；布尔与命中都按环逐条处理 */
+export function regionNodeRings(region, stride = STRIDE) {
+  const rings = []
+  if (Array.isArray(region?.points) && region.points.length >= 3 * stride) rings.push(region.points)
+  for (const piece of Array.isArray(region?.pieces) ? region.pieces : []) {
+    if (Array.isArray(piece) && piece.length >= 3 * stride) rings.push(piece)
+  }
+  for (const list of Array.isArray(region?.holes) ? region.holes : []) {
+    for (const hole of Array.isArray(list) ? list : []) {
+      if (Array.isArray(hole) && hole.length >= 3 * stride) rings.push(hole)
+    }
+  }
+  return rings
+}
+
+/* ============================================================
  * 块 / 洞对齐（审计 C3）
  * ============================================================ */
 
 /**
- * 环的代表点：取第一个不同点，或最长边的中点（避开共享顶点/落在边界上的情况）。
+ * 环的代表点：取最长边的中点（避开共享顶点/落在边界上的情况；`region-legal.js` 也用它判包含）。
  * @param {Ring} ring
  * @returns {{x:number, y:number}}
  */
-function ringRepresentative(ring) {
+export function ringRepresentative(ring) {
   // 优先用"最长的边的中点"：它不会落在块的顶点上，包含判定最稳
   let best = { x: ring[0][0], y: ring[0][1] }
   let bestLen = -1

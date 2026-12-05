@@ -17,7 +17,7 @@ function nodes(list) {
 /** 6 个节点的直路 + 一个区域；road_2 用于锁定用例 */
 function makeProject(over = {}) {
   return {
-    version: 4,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads: [

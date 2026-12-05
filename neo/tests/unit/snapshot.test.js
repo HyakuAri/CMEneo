@@ -20,7 +20,7 @@ function nodes(list) {
 /** 一份最小工程（两条路共享同一个 roads 数组） */
 function makeProject(name) {
   return {
-    version: 3,
+    version: 7,
     roads: [
       { id: 'road_1', points: nodes([[0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 1, 0, 1, 0]]), spans: [], styleRanges: [] },
       { id: 'road_2', points: nodes([[0, 1, 0, 0, 1, 0, 1], [1, 1, 0, 1, 1, 1, 1]]), spans: [], styleRanges: [] },

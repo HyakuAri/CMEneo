@@ -19,7 +19,13 @@
  * 不 import 任何 l5 模块：`ctx`（store 能力）与 `commands`（命令工厂）由 `main.js` 注入。
  *
  * ── 规则 4（可观测）────────────────────────────────────────────
- * `status()` 返回 `{hint, cursor, gesture}`：状态栏直接显示，测试也读它。
+ * `status()` 返回 `{hint, cursorCss, cursor, cursorScreen, gesture}`（`cursorCss` = CSS 光标值，
+ * `cursor` / `cursorScreen` = 屏幕坐标点，调试用）：状态栏直接显示，测试也读它。
+ *
+ * ── 为什么不拆（682 行 > 600，D37.1）────────────────────────────
+ * 手势状态机与"地块 / 道路共用的子级逻辑"共用同一个 `G`（按下点、拖动计划、框选矩形、悬停快照）；
+ * 拆开之后每个手势都要跨文件读写 `G`，改动一处要同步两处 —— 比多 70 行更难维护。
+ * 只有到 700 行上限或出现**真正独立**的新职责时才拆。
  */
 
 import { boxTest, hitTest } from '../l4-hit/index.js'
@@ -30,7 +36,7 @@ import {
   segmentEntry,
   settleClick,
 } from '../l4-hit/selection.js'
-import { BOX_SELECT_LIMIT, applyBoxSelect, boxRectOf } from './box-select.js'
+import { applyBoxSelect, boxRectOf } from './box-select.js'
 import { nodeCount } from '../l0-model/nodes.js'
 import { boxDecoration, pendingDecorations, rayFanDecorations, snapDecoration, virtualDecoration } from './assumed-decorate.js'
 import { createNodeEditor } from './node-edit.js'
@@ -86,14 +92,12 @@ function sameVirtual(a, b) {
  *   getScene?: () => object|null,
  *   onOverlayChange?: () => void,
  *   onRequestMenu?: (payload:object) => void,
- *   boxLimit?: number,
  * }} options
  */
 export function createSelectTool(options) {
   const { ctx, commands, getView } = options
   if (!ctx || !commands) throw new Error('[select] 需要 ctx 与 commands（由装配层注入）')
   const onOverlayChange = typeof options.onOverlayChange === 'function' ? options.onOverlayChange : () => {}
-  const boxLimit = Number.isFinite(options.boxLimit) ? options.boxLimit : undefined
 
   /** 手势状态（三个控制器共用同一个对象） */
   const G = { down: null, drag: null, box: null, hover: null, hoverVirtual: null, hoverHit: null, hoverProject: null, ctrlHeld: false, tabHeld: false, snapBeforeTab: true, hint: '', last: null }
@@ -147,7 +151,7 @@ export function createSelectTool(options) {
     const s = state()
     G.hint = s.selection.entries.length
       ? `已选 ${s.selection.entries.length} 项（${s.selection.level === 'sub' ? '子级' : '要素'}）`
-      : '单击选择 · 再点进子级 · Ctrl+拖动框选 · 空格平移'
+      : '单击选择，再点进子级，Ctrl 拖动框选，空格平移'
   }
 
   function resetGesture() {
@@ -167,7 +171,7 @@ export function createSelectTool(options) {
     const rect = boxRectOf(G.box.start, G.box.current)
     const outcome = boxTest(s.project, view(), rect, { filters: s.filters })
     G.box.pending = outcome.candidates
-    G.hint = `框选中 ${outcome.candidates.length} 项（点 / 线段 · Ctrl 替换 · +Shift 并 · +Alt 差）`
+    G.hint = `框选中 ${outcome.candidates.length} 项：点或线段，Ctrl 替换，Shift 并，Alt 差`
   }
 
   function startGesture(screen) {
@@ -260,14 +264,17 @@ export function createSelectTool(options) {
       virtual || state().snap === false
         ? null
         : findSnapTarget(state().project, view(), screen, { allowRoad })
+    // 悬停快照绑在**这一刻的 project** 上：结构编辑（简化/删点/拆分）之后它自动失效，
+    // 不会把已删掉的 `#n2` / 已断开的吸附目标继续画在画布和调试面板里（B-3 附带）。
+    // ⚠ 必须**先绑 project 再判"没有变化就返回"**：否则第一次悬停（附近没有吸附目标、
+    //    next 从 null 到 null）会提前 return，`hoverProject` 一直是 null → `hoverLive()` 永假 →
+    //    画布与面板的「悬停命中」永远不出现（2026-12-05 补地块调试信息时抓到）。
+    G.hoverProject = state().project
     if (sameSnap(G.hover, next) && sameVirtual(G.hoverVirtual, virtual)) return false
     G.hover = next
     G.hoverVirtual = virtual
-    // 悬停快照绑在**这一刻的 project** 上：结构编辑（简化/删点/拆分）之后它自动失效，
-    // 不会把已删掉的 `#n2` / 已断开的吸附目标继续画在画布和调试面板里（B-3 附带）。
-    G.hoverProject = state().project
     if (virtual) {
-      G.hint = `虚拟节点（${virtual.cluster.members.length} 条同 level 路 · X 实体化）`
+      G.hint = `虚拟节点：${virtual.cluster.members.length} 条同 level 路，X 实体化`
     } else if (next) {
       G.hint = next.type === 'node' ? `吸附：${next.road}#n${next.node}` : `吸附：${next.road} 的线段`
     }
@@ -312,7 +319,7 @@ export function createSelectTool(options) {
     ctx.setSelection(next)
     G.hint = next.entries.length
       ? `已选 ${next.entries.length} 项（${next.level === 'sub' ? '子级' : '要素'}）`
-      : '空地 · 已清空选区'
+      : '空地，已清空选区'
   }
 
   function finishBox() {
@@ -326,12 +333,7 @@ export function createSelectTool(options) {
       modifiers: G.down.modifiers,
       scene: scene(),
       filters: s.filters,
-      limit: boxLimit,
     })
-    if (outcome.rejected) {
-      G.hint = `框选 ${outcome.count} 条 > ${boxLimit ?? BOX_SELECT_LIMIT}，已拒绝（选区不变）`
-      return
-    }
     ctx.setSelection(outcome.selection, { normalize: false })
     G.hint = `框选 ${outcome.count} 条（${opLabel(outcome.op)}）`
   }
@@ -641,7 +643,9 @@ export function createSelectTool(options) {
   function status() {
     return {
       hint: G.hint,
-      cursor:
+      // CSS 光标**只能**出在 `cursorCss`（B2：以前这里也叫 `cursor`，被下面同名的屏幕坐标覆盖，
+      // 于是 `input.js · idleCursor()` 拿到的是 `{x,y}` 对象 → `style.cursor` 赋值非法 → 光标卡住）
+      cursorCss:
         G.drag?.kind === 'box'
           ? 'crosshair'
           : G.drag?.kind === 'move'
@@ -659,7 +663,9 @@ export function createSelectTool(options) {
       // 拖动中"被拖的点"的原始落点（世界坐标）：和 snap 一起看，就能算出偏差
       snapFrom: G.drag?.snapFrom ?? null,
       lastDrag: G.lastDrag ?? null,
+      // 屏幕坐标点（调试面板换算世界坐标用；与 `pen.js` 同名字段一致）
       cursor: G.cursor ?? null,
+      cursorScreen: G.cursor ?? null,
     }
   }
 

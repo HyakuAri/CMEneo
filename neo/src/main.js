@@ -23,14 +23,24 @@
 
 import { createCanvasBackend } from './l3-backend/canvas.js'
 import { createStore } from './l5-store/index.js'
+import { withRegionSettle } from './l5-commands/region-settle.js'
 import { createToolManager } from './l4-tools/index.js'
 import { createSelectTool } from './l4-tools/select.js'
 import { createPenTool } from './l4-tools/pen.js'
+import { createRegionTool } from './l4-tools/region.js'
 import { selectionDecorations } from './l4-tools/assumed-decorate.js'
 import { deleteFeaturesCommand, moveFeaturesCommand, moveNodesCommand, moveSegmentsCommand } from './l5-commands/common.js'
 import { commitDraftCommand } from './l5-commands/road-draft.js'
 import { mergeRoadsCommand, reverseRoadCommand, simplifyBlockedReason, simplifyRoadCommand, splitAtSegmentsCommand } from './l5-commands/road.js'
 import { deleteNodeCommand, insertPointCommand, setNodeHandlesCommand, setNodeTypeCommand } from './l5-commands/road-nodes.js'
+import {
+  booleanRegionCommand,
+  createRegionCommand,
+  insertRegionPointCommand,
+  removeRegionPointsCommand,
+  setRegionNodeHandlesCommand,
+  setRegionNodeTypeCommand,
+} from './l5-commands/region.js'
 import { deleteEntriesCommand } from './l5-commands/road-delete.js'
 import { dropJunctionMemberCommand } from './l5-commands/junction.js'
 import {
@@ -40,7 +50,11 @@ import {
   materializeCommand,
 } from './l5-commands/virtual.js'
 import { createBus } from './l6-ui/bus.js'
-import { createToolbar } from './l6-ui/toolbar.js'
+import { createShell } from './l6-ui/shell.js'
+import { createRail } from './l6-ui/rail.js'
+import { createOptionsbar } from './l6-ui/optionsbar.js'
+import { createDock } from './l6-ui/dock.js'
+import { TOOL_LABEL } from './l6-ui/commands.js'
 import { createStatusbar } from './l6-ui/statusbar.js'
 import { createMenu } from './l6-ui/menu.js'
 import { attachInputs } from './l6-ui/input.js'
@@ -51,13 +65,15 @@ import { zoomBy } from './l0-geom/view.js'
 import { isDebug, log, setDebug, warn } from './debug.js'
 import { logSnapshot } from './debug-log.js'
 import { createDebugPanel, eventLines } from './l6-ui/debug-panel.js'
-import { addressOf, debugDecorations, segmentLevels } from './l4-tools/debug-decorate.js'
+import { addressOf, debugDecorations, regionDebugLines, regionDebugSnapshot, segmentLevels } from './l4-tools/debug-decorate.js'
 
 const DEFAULT_FIXTURE = '004-roundabout'
 /** 手写样本目录，其次生成样本目录（road-lab / 006–008） */
 const FIXTURE_DIRS = ['../tests/fixtures/', '../tests/fixtures/generated/']
 const MIN_SCALE = 5
 const MAX_SCALE = 1000
+/** 合法化提示的存活时间（ms）：一句话，过一会儿自己消失（不弹模态） */
+const FLASH_MS = 6000
 
 const app = document.getElementById('app')
 if (!app) throw new Error('[neo] #app 不存在，index.html 结构被改坏了')
@@ -116,14 +132,12 @@ function fitView(project, width, height, dpr) {
   }
 }
 
-function makeHud() {
+function makeHud(mount) {
   if (!isDebug()) return null
   const el = document.createElement('div')
   el.id = 'neo-hud'
-  el.style.cssText =
-    'position:fixed;left:8px;top:56px;z-index:9;font:12px/1.5 ui-monospace,Consolas,monospace;' +
-    'color:#333;background:rgba(255,255,255,.82);padding:4px 8px;border-radius:4px;pointer-events:none;white-space:pre'
-  document.body.appendChild(el)
+  el.className = 'neo-hud'
+  ;(mount ?? document.body).appendChild(el)
   return el
 }
 
@@ -156,9 +170,11 @@ async function main() {
   }
   log('main', 'loaded', projectStats(project))
 
+  const shell = createShell({ mount: app })
+
   const canvas = document.createElement('canvas')
   canvas.id = 'map'
-  app.appendChild(canvas)
+  shell.regions.canvas.appendChild(canvas)
 
   const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
 
@@ -171,7 +187,7 @@ async function main() {
   const overrideAt = atParam.length === 2 && atParam.every(Number.isFinite) ? atParam : null
 
   function buildView() {
-    const v = fitView(project, app.clientWidth || innerWidth, app.clientHeight || innerHeight, dpr)
+    const v = fitView(project, shell.regions.canvas.clientWidth || innerWidth, shell.regions.canvas.clientHeight || innerHeight, dpr)
     if (overrideScale) v.scale = overrideScale
     if (overrideAt) {
       v.baseX = overrideAt[0]
@@ -181,13 +197,26 @@ async function main() {
   }
 
   let view = buildView()
-  const backend = createCanvasBackend({ canvas, dpr, background: '#f4f4f2' })
-  const hud = makeHud()
-  let panel = createDebugPanel()
+  const paper = getComputedStyle(document.documentElement).getPropertyValue('--c-paper').trim() || null
+  const backend = createCanvasBackend({ canvas, dpr, background: paper })
+  const hud = makeHud(shell.regions.canvas)
+  let panel = createDebugPanel({ inline: true })
 
   /* ── E-3：状态中心 + 工具 + UI ───────────────────────── */
 
-  const store = createStore({ project, storage: safeStorage() })
+  /**
+   * E-5 组 2：合法化挂在**装配层**（D48 拍板 1 / D49）。
+   * 会改环几何的提交（草稿收尾 / 拖角 / 拖边 / 拖手柄 / 删点 / 插点 / 点型 / 布尔）
+   * 全都要经过 store 的 `dispatch` / `commitTransaction`，在这里拦一次就覆盖全部；
+   * 逐个工具挂必然漏。非法形状被拆成合法块，状态栏说一句（`Ctrl+Z` 先回麻花）。
+   */
+  let flash = null
+  const store = withRegionSettle(createStore({ project, storage: safeStorage() }), {
+    onNotice: (text) => {
+      flash = { text, until: Date.now() + FLASH_MS }
+      requestRedraw()
+    },
+  })
   project = store.getState().project
 
   const bus = createBus()
@@ -225,6 +254,12 @@ async function main() {
       materializeAll: materializeAllCommand,
       dematerialize: dematerializeCommand,
       dematerializeAll: dematerializeAllCommand,
+      // E-5：地块子级的删点 / 删边（同一个原语）
+      removeRegionPoints: removeRegionPointsCommand,
+      // E-5 收尾：node-edit 的地块分支（插点 / 拖手柄 / 切点型）
+      insertRegionPoint: insertRegionPointCommand,
+      setRegionHandles: setRegionNodeHandlesCommand,
+      setRegionNodeType: setRegionNodeTypeCommand,
     },
     getView: () => view,
     getScene: () => lastScene,
@@ -240,12 +275,23 @@ async function main() {
     onOverlayChange: () => requestRedraw(),
   })
 
+  const regionTool = createRegionTool({
+    ctx: store,
+    commands: { createRegion: createRegionCommand, booleanRegion: booleanRegionCommand },
+    getView: () => view,
+    onOverlayChange: () => requestRedraw(),
+  })
+
   tools.register(selectTool)
   tools.register(penTool)
+  tools.register(regionTool)
   tools.activate('select')
 
-  const toolbar = createToolbar({ mount: app, bus })
-  const statusbar = createStatusbar({ mount: app })
+  const rail = createRail({ mount: shell.regions.rail, bus })
+  const optionsbar = createOptionsbar({ mount: shell.regions.options, bus })
+  const dock = createDock({ mount: shell.regions.dock })
+  const statusbar = createStatusbar({ mount: shell.regions.status })
+  dock.setDebug(panel ? panel.element : null)
 
   function draw() {
     const state = store.getState()
@@ -279,7 +325,8 @@ async function main() {
       `view ${Math.round(view.width)}×${Math.round(view.height)}  base ${view.baseX.toFixed(2)},${view.baseY.toFixed(2)}`,
       `items ${stats.items} draw ${stats.drawCalls} ${Math.round(stats.ms)}ms`,
     ]
-    const cursor = status?.cursor ?? status?.cursorScreen ?? null
+    // 屏幕坐标点只认 `cursorScreen`（`cursor` 在 select 里是屏幕点、在别的工具里可能是 CSS 值，别混用）
+    const cursor = status?.cursorScreen ?? null
     if (cursor) {
       const world = { x: (cursor.x - view.offsetX) / view.scale + view.baseX, y: (cursor.y - view.offsetY) / view.scale + view.baseY }
       head.push(`cursor ${Math.round(cursor.x)},${Math.round(cursor.y)} → ${world.x.toFixed(4)},${world.y.toFixed(4)}`)
@@ -320,7 +367,9 @@ async function main() {
     }
     const roads = []
     const all = state.project.roads ?? []
-    roads.push(`roads ${all.length}  junctions ${(state.project.junctions ?? []).length}  pins ${(state.project.pins ?? []).length}`)
+    roads.push(
+      `roads ${all.length}  regions ${(state.project.regions ?? []).length}  junctions ${(state.project.junctions ?? []).length}  pins ${(state.project.pins ?? []).length}`,
+    )
     for (const road of all.slice(0, 12)) {
       const n = Math.round((road.points?.length ?? 0) / 7)
       const levels = segmentLevels(road)
@@ -330,6 +379,7 @@ async function main() {
           `${uniform ? '' : ` segLv[${levels.join(',')}]`}`,
       )
     }
+    const regions = regionDebugLines(state.project.regions)
     const refs = []
     for (const [i, junction] of (state.project.junctions ?? []).entries()) {
       refs.push(
@@ -340,10 +390,10 @@ async function main() {
     for (const [i, pin] of (state.project.pins ?? []).entries()) {
       refs.push(`P${i + 1} ${pin.road}#n${pin.node} t=${Number(pin.t).toFixed(3)}`)
     }
-    return { head, selection, hover, snap, drag, draft: [], roads, refs, events: eventLines(logSnapshot()) }
+    return { head, selection, hover, snap, drag, draft: [], roads, regions, refs, events: eventLines(logSnapshot()) }
   }
 
-  /** 调试开关（工具栏「调试」/ F2 / ?debug=1 三条路都走这里）：开关后立刻生效，不用刷新 */
+  /** 调试开关（工具列「调试」/ F2 / ?debug=1 三条路都走这里）：开关后立刻生效，不用刷新 */
   function toggleDebug() {
     const next = !isDebug()
     setDebug(next)
@@ -351,7 +401,8 @@ async function main() {
       panel.element.remove()
       panel = null
     }
-    if (next) panel = createDebugPanel()
+    if (next) panel = createDebugPanel({ inline: true })
+    dock.setDebug(panel ? panel.element : null)
     requestRedraw()
     refreshUi()
     return next
@@ -359,9 +410,33 @@ async function main() {
 
   function refreshUi() {
     const state = store.getState()
+    const scale = Math.round((view.scale / BASE_SCALE) * 100)
     const toolStatus = { ...tools.status(), toolId: tools.activeId, debug: isDebug() }
-    toolbar.update(state, toolStatus)
-    statusbar.update(state, toolStatus)
+    // 合法化提示（E-5 组 2）：一句话 + 6 s 自动消失；不覆盖工具自己的 hint
+    if (flash && Date.now() > flash.until) flash = null
+    rail.update(state, toolStatus)
+    optionsbar.update({
+      toolId: tools.activeId,
+      state,
+      scale,
+      params: { 'region-type': toolStatus.region?.type ?? 'land' },
+    })
+    statusbar.update(state, toolStatus, flash?.text ?? '')
+    shell.setDoc({ name: state.project?.name || '未命名作品', scale })
+    const selection = state.selection
+    dock.update({
+      properties: [
+        ['工具', TOOL_LABEL[tools.activeId] ?? tools.activeId],
+        ['选择', selection.level === 'sub' ? `子级 ${selection.entries.length}` : `${selection.entries.length} 个要素`],
+        ['吸附', state.snap === false ? '关' : '开'],
+      ],
+      structure: [
+        ['道路', (state.project.roads ?? []).length],
+        ['地块', (state.project.regions ?? []).length],
+        ['路口', (state.project.junctions ?? []).length],
+        ['插入点', (state.project.pins ?? []).length],
+      ],
+    })
   }
 
   function requestRedraw() {
@@ -383,7 +458,7 @@ async function main() {
 
   /* ── 工具栏动作（只发 action，执行在装配层）────────────── */
 
-  bus.on('action', ({ action } = {}) => {
+  bus.on('action', ({ action, value } = {}) => {
     if (action === 'select') {
       tools.activate('select')
       requestRedraw()
@@ -391,6 +466,16 @@ async function main() {
     }
     if (action === 'pen') {
       tools.activate('pen')
+      requestRedraw()
+      return
+    }
+    if (action === 'region') {
+      tools.activate('region')
+      requestRedraw()
+      return
+    }
+    if (action === 'region-type') {
+      regionTool.setPaintType(value)
       requestRedraw()
       return
     }
@@ -402,6 +487,10 @@ async function main() {
       store.redo()
       return
     }
+    if (action === 'toggle-snap') {
+      store.toggleSnap()
+      return
+    }
     if (action === 'zoom-in' || action === 'zoom-out') {
       const anchor = { x: view.width / 2, y: view.height / 2 }
       view = zoomBy(view, action === 'zoom-in' ? 1.25 : 1 / 1.25, anchor)
@@ -409,7 +498,7 @@ async function main() {
       return
     }
     if (action === 'fit') {
-      view = fitView(project, app.clientWidth || innerWidth, app.clientHeight || innerHeight, dpr)
+      view = fitView(project, shell.regions.canvas.clientWidth || innerWidth, shell.regions.canvas.clientHeight || innerHeight, dpr)
       requestRedraw()
       return
     }
@@ -456,10 +545,11 @@ async function main() {
     { passive: false },
   )
 
-  // 窗口尺寸变化：**保留当前缩放与中心**（重新 fit 会把用户的缩放和 ?scale 覆盖一起清掉）
-  addEventListener('resize', () => {
-    const w = app.clientWidth || innerWidth
-    const h = app.clientHeight || innerHeight
+  // 画布槽位尺寸变化（窗口缩放、右栏收放、面板折叠）：保留当前缩放与中心
+  function syncCanvasSize() {
+    const w = shell.regions.canvas.clientWidth || innerWidth
+    const h = shell.regions.canvas.clientHeight || innerHeight
+    if (w === view.width && h === view.height) return
     const cx = (view.width / 2 - view.offsetX) / view.scale + view.baseX
     const cy = (view.height / 2 - view.offsetY) / view.scale + view.baseY
     view = {
@@ -470,7 +560,13 @@ async function main() {
       offsetY: h / 2 - (cy - view.baseY) * view.scale,
     }
     requestRedraw()
-  })
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(syncCanvasSize).observe(shell.regions.canvas)
+  } else {
+    addEventListener('resize', syncCanvasSize)
+  }
 
   // 调试入口：控制台能拿到全部中间产物（规则 4：Scene 可导出检查）
   window.__neo = {
@@ -501,6 +597,9 @@ async function main() {
         segmentLevels: segmentLevels(road),
         spans: road.spans ?? [],
       })),
+      regions: regionDebugSnapshot(store.getState().project.regions),
+      /** E-5 组 2：最近几次合法化的可观测数据（拆了几块 / 面积 / 手柄） */
+      legalize: store.settle.stats(),
       junctions: store.getState().project.junctions ?? [],
       pins: store.getState().project.pins ?? [],
       events: logSnapshot(),

@@ -11,8 +11,8 @@
  */
 
 import { boundsOfPath } from '../l0-geom/bezier.js'
-import { pointInRing, ringFromNodes } from '../l0-geom/polygon.js'
-import { worldToScreen } from '../l0-geom/view.js'
+import { pointInRing } from '../l0-geom/polygon.js'
+import { flattenCurvedRing } from '../l0-geom/region-curve.js'
 import { nodeCount } from '../l0-model/nodes.js'
 
 /** 图标 / 文字的包围盒（§2.1「盒内含」）。POI 锚点 = 水滴尖端，盒子向上长 */
@@ -252,9 +252,11 @@ export function worldBBoxOf(rec, view) {
   const feature = rec.feature
   if (rec.kind === 'road' || rec.kind === 'rail') return boundsOfPath(feature.points, !!feature.closed)
   if (rec.kind === 'region') {
+    // 地块与道路同一口径：**控制点凸包**，不是节点弦。
+    // 用弦会把外凸的手柄排除在盒子外 → `hitSub` 的 pad 只有 6px，那对把手就抓不到（E-5 收尾实测）。
     let bounds = null
     for (const ring of regionRings(feature)) {
-      bounds = mergeBounds(bounds, boundsOfCorners(ringFromNodes(ring.points).map(([x, y]) => ({ x, y }))))
+      bounds = mergeBounds(bounds, boundsOfPath(ring.points, true))
     }
     return bounds
   }
@@ -269,30 +271,103 @@ export function screenBBoxOf(rec, view) {
 }
 
 /* ============================================================
- * 面：evenodd（洞内不算）
+ * 面：按**贝塞尔展平**（evenodd；洞内不算）
  * ============================================================ */
 
-function screenRing(points, view) {
-  const n = nodeCount(points)
-  const ring = new Array(n)
-  for (let i = 0; i < n; i++) {
-    const s = worldToScreen(view, num(points[i * 7]), num(points[i * 7 + 1]))
-    ring[i] = [s.x, s.y]
+/** 命中展平的屏幕容差（px）：与"看不出来"同一量级 */
+export const HIT_FLAT_TOLERANCE = 0.25
+
+/**
+ * 一条环的**屏幕折线**（闭合，首尾重复）。
+ *
+ * E-5 组 1（B1 / B3 / B4 / B5 的根）：这里原先只取节点弦（`screenRing`），
+ * 于是手柄把曲线鼓到弦外的部分"画得出来、点不中"。现在与画面同口径 —— 先按贝塞尔展平。
+ * 展平在**屏幕空间**做：容差是 px，所以任何缩放下都是同一份"看得见的形状"。
+ * @param {number[]} points stride 7 节点数组（环）
+ * @param {object} view
+ * @returns {number[][]} `[[x,y],…]`（首尾重复）
+ */
+export function flatScreenRing(points, view) {
+  const screen = toScreenPoints(points, view)
+  const flat = flattenCurvedRing(screen, { tolerance: HIT_FLAT_TOLERANCE })
+  const pairs = flat.ring.map((p) => [p.x, p.y])
+  if (pairs.length >= 3) pairs.push([pairs[0][0], pairs[0][1]])
+  return pairs
+}
+
+/**
+ * 地块全部环的**世界折线**（框选用；容差按当前缩放折成 km）。
+ * @returns {Array<{ring:number, hole:number|null, pairs:number[][]}>}
+ */
+export function regionFlatRings(region, view) {
+  const tolerance = view?.scale > 0 ? HIT_FLAT_TOLERANCE / view.scale : 1e-3
+  return regionRings(region).map((ring) => {
+    const flat = flattenCurvedRing(ring.points, { tolerance })
+    const pairs = flat.ring.map((p) => [p.x, p.y])
+    if (pairs.length >= 3) pairs.push([pairs[0][0], pairs[0][1]])
+    return { ring: ring.ring, hole: ring.hole, pairs }
+  })
+}
+
+/** 点到屏幕折线的最近距离（px）；`pairs` 是首尾重复的闭合折线 */
+function distanceToFlatRing(pairs, x, y) {
+  let best = Infinity
+  for (let i = 1; i < pairs.length; i++) {
+    const ax = pairs[i - 1][0]
+    const ay = pairs[i - 1][1]
+    const bx = pairs[i][0]
+    const by = pairs[i][1]
+    const dx = bx - ax
+    const dy = by - ay
+    const lenSq = dx * dx + dy * dy
+    let t = lenSq === 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / lenSq
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const d = Math.hypot(x - (ax + t * dx), y - (ay + t * dy))
+    if (d < best) best = d
   }
-  return ring
+  return best
 }
 
 /**
  * 点在面的填充里吗？返回**块下标**（`-1` = 不在填充区）。
  * evenodd：洞内、以及两块重叠处都不算（规范 §2.1 / §14.3）。
+ *
+ * ── B12（D48 拍板 2）：非法形状里"由洞的反转形成的填充"也必须可选 ──────
+ * 正常形状下每个填充区都在某个**外环**里，`block` 由外环认领。但洞被拖出主环之后，
+ * 探出去的那一段在 evenodd 下被**填上**（看得见），却不在任何外环里 → `block === -1`
+ * → 返回 -1（点不中）。所以 `inside` 但没人认领时按下面的顺序归属：
+ *   1. 包含该点的**洞环**所属的块号（`holeOwner`）—— 用户那种"洞探出主环"就归主块 `@k0`；
+ *   2. 都没有就退到**离该点最近的外环**（展平折线上的距离）。
+ * 这只是"暂时归属"：合法化（组 2）之后这块填充会自己变成副块或缺口。
  */
 export function regionFillBlock(region, view, pt) {
+  const rings = regionRings(region)
   let inside = false
   let block = -1
-  for (const ring of regionRings(region)) {
-    if (!pointInRing(screenRing(ring.points, view), pt.x, pt.y)) continue
+  let holeOwner = -1
+  for (const ring of rings) {
+    const pairs = flatScreenRing(ring.points, view)
+    if (pairs.length < 4) continue
+    if (!pointInRing(pairs, pt.x, pt.y)) continue
     inside = !inside
     if (ring.hole === null) block = ring.ring
+    else holeOwner = ring.ring
   }
-  return inside ? block : -1
+  if (!inside) return -1
+  if (block >= 0) return block
+  if (holeOwner >= 0) return holeOwner
+  // 兜底：最近的**外环**块号（探出的填充离哪块最近就算哪块）
+  let nearest = -1
+  let nearestDist = Infinity
+  for (const ring of rings) {
+    if (ring.hole !== null) continue
+    const pairs = flatScreenRing(ring.points, view)
+    if (pairs.length < 4) continue
+    const d = distanceToFlatRing(pairs, pt.x, pt.y)
+    if (d < nearestDist) {
+      nearestDist = d
+      nearest = ring.ring
+    }
+  }
+  return nearest
 }

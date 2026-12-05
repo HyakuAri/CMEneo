@@ -1,6 +1,39 @@
+/*
+ * Cardofex 界面骨架
+ *
+ * 三层结构：外壳（窗口/条/面板）、纸（画布槽位）、控件。
+ * 所有尺寸只出现在这里，JS 不写像素。
+ */
+
 :root {
-  --bg: #f4f4f2;
-  --fg: #1b1b19;
+  color-scheme: dark;
+
+  --w-rail: 44px;
+  --w-dock: 264px;
+  --h-doc: 30px;
+  --h-options: 34px;
+  --h-status: 24px;
+  --h-row: 26px;
+  --r: 2px;
+
+  --c-window: #232323;
+  --c-bar: #2d2d2d;
+  --c-panel: #333333;
+  --c-sunken: #1e1e1e;
+  --c-hover: #3d3d3d;
+  --c-line: #1b1b1b;
+  --c-line-soft: #414141;
+  --c-text: #cfcfcf;
+  --c-text-dim: #8a8a8a;
+  --c-text-strong: #f0f0f0;
+  --c-hint: #93a7bd;
+  --c-accent: #2f7fe0;
+  --c-accent-soft: rgba(47, 127, 224, 0.22);
+  --c-paper: #efece5;
+  --c-danger: #d1594f;
+
+  --font-ui: 12px/1.4 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  --font-mono: 11px/1.4 ui-monospace, Consolas, "Noto Sans SC", monospace;
 }
 
 * {
@@ -16,20 +49,234 @@ body {
 }
 
 body {
-  background: var(--bg);
-  color: var(--fg);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+  background: var(--c-window);
+  color: var(--c-text);
+  font: var(--font-ui);
   -webkit-font-smoothing: antialiased;
 }
 
+button {
+  font: inherit;
+  color: inherit;
+}
+
+button:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+
 #app {
+  display: grid;
+  grid-template-columns: var(--w-rail) minmax(0, 1fr) var(--w-dock);
+  grid-template-rows: var(--h-doc) var(--h-options) minmax(0, 1fr) var(--h-status);
+  grid-template-areas:
+    "doc doc doc"
+    "rail options dock"
+    "rail canvas dock"
+    "status status status";
   width: 100%;
   height: 100%;
-  position: relative;
+}
+
+/* 文档条 */
+
+.neo-doc {
+  grid-area: doc;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  background: var(--c-window);
+  border-bottom: 1px solid var(--c-line);
+  user-select: none;
+}
+
+.neo-doc__mark {
+  color: var(--c-text-strong);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.neo-doc__sep {
+  width: 1px;
+  height: 12px;
+  background: var(--c-line-soft);
+}
+
+.neo-doc__name {
+  color: var(--c-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.neo-doc__spacer {
+  flex: 1;
+}
+
+.neo-doc__scale {
+  font: var(--font-mono);
+  color: var(--c-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 工具列 */
+
+.neo-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0;
+  background: var(--c-bar);
+  border-right: 1px solid var(--c-line);
+  user-select: none;
+}
+
+.neo-toolbar__btn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--c-text);
+  cursor: pointer;
+}
+
+.neo-toolbar__btn:hover:not(:disabled) {
+  background: var(--c-hover);
+}
+
+.neo-toolbar__btn.is-active {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: #fff;
+}
+
+.neo-toolbar__btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.neo-toolbar__btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.neo-rail__sep {
+  width: 20px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--c-line);
+}
+
+/* 选项栏 */
+
+.neo-options {
+  grid-area: options;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--c-bar);
+  border-bottom: 1px solid var(--c-line);
+  user-select: none;
   overflow: hidden;
 }
 
-/* 波次 0 的画布：铺满 #app；像素尺寸由 l3-backend/canvas.resize 按 dpr 设置 */
+.neo-options__title {
+  color: var(--c-text-strong);
+  min-width: 56px;
+}
+
+.neo-options__sep {
+  width: 1px;
+  height: 16px;
+  background: var(--c-line-soft);
+}
+
+.neo-options__spacer {
+  flex: 1;
+}
+
+.neo-options__label {
+  color: var(--c-text-dim);
+}
+
+/* 区块色块（地块画笔的层选择）：颜色由数据给，尺寸与描边只用变量 */
+.neo-swatch {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+
+.neo-swatch:hover {
+  border-color: var(--c-text-dim);
+}
+
+.neo-swatch.is-active {
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 1px var(--c-accent);
+}
+
+.neo-input {
+  width: 56px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r);
+  background: var(--c-sunken);
+  color: var(--c-text);
+  font: var(--font-mono);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.neo-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r);
+  background: var(--c-panel);
+  color: var(--c-text);
+  cursor: pointer;
+}
+
+.neo-btn:hover:not(:disabled) {
+  background: var(--c-hover);
+}
+
+.neo-btn.is-on {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+  color: var(--c-text-strong);
+}
+
+.neo-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* 画布槽位 */
+
+.neo-canvas {
+  grid-area: canvas;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #171717;
+}
+
 #map {
   display: block;
   width: 100%;
@@ -37,59 +284,177 @@ body {
   touch-action: none;
 }
 
-/* E-3 最小 UI：工具栏（左上） + 状态栏（底部）。面板只读 store 状态，不自己算数据。 */
-.neo-toolbar {
+.neo-hud {
   position: absolute;
-  left: 10px;
-  top: 10px;
-  z-index: 8;
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #dcdcd8;
-  border-radius: 8px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  padding: 4px 8px;
+  background: rgba(20, 20, 20, 0.78);
+  color: var(--c-text);
+  font: var(--font-mono);
+  white-space: pre;
+  pointer-events: none;
 }
 
-.neo-toolbar__btn {
+/* 右栏 */
+
+.neo-dock {
+  grid-area: dock;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--c-panel);
+  border-left: 1px solid var(--c-line);
+  overflow-y: auto;
+  user-select: none;
+}
+
+.neo-dock__head {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--c-line);
+  color: var(--c-text-strong);
+}
+
+.neo-group {
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.neo-group__head {
   appearance: none;
-  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--h-row);
+  padding: 0 8px 0 10px;
+  border: 0;
   background: transparent;
-  color: var(--fg);
-  font: 13px/1 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
-  padding: 7px 10px;
-  border-radius: 6px;
+  color: var(--c-text);
   cursor: pointer;
+}
+
+.neo-group__head:hover {
+  background: var(--c-hover);
+}
+
+.neo-group__chevron {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.12s ease;
+}
+
+.neo-group.is-collapsed .neo-group__chevron {
+  transform: rotate(-90deg);
+}
+
+.neo-group.is-collapsed .neo-group__body {
+  display: none;
+}
+
+.neo-group__body {
+  padding: 2px 10px 10px;
+}
+
+.neo-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.neo-kv__k {
+  color: var(--c-text-dim);
+}
+
+.neo-kv__v {
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.neo-toolbar__btn:hover:not(:disabled) {
-  background: #eef4ff;
+.neo-empty {
+  color: var(--c-text-dim);
 }
 
-.neo-toolbar__btn.is-active {
-  background: #1b8dff;
+/* 右键菜单 */
+
+.neo-menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 160px;
+  padding: 3px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.neo-menu__item {
+  display: block;
+  width: 100%;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--c-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.neo-menu__item:hover {
+  background: var(--c-accent);
   color: #fff;
 }
 
-.neo-toolbar__btn:disabled {
-  opacity: 0.38;
-  cursor: default;
+/* 调试面板正文 */
+
+.neo-debug {
+  color: var(--c-text);
+  font: var(--font-mono);
+  user-select: text;
 }
 
-.neo-statusbar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 8;
-  padding: 6px 10px;
-  background: rgba(255, 255, 255, 0.94);
-  border-top: 1px solid #e2e2df;
-  font: 12px/1.4 ui-monospace, Consolas, "Noto Sans SC", monospace;
-  color: #444;
+.neo-debug__title {
+  color: #9ec1e0;
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+/* 状态栏 */
+
+.neo-status {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  background: var(--c-bar);
+  border-top: 1px solid var(--c-line);
+  color: var(--c-text-dim);
+  font: var(--font-mono);
   white-space: nowrap;
   overflow: hidden;
+  user-select: none;
+}
+
+.neo-status__main {
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.neo-status__next {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--c-hint);
+  flex: 0 0 auto;
+}
+
+.neo-status__sep {
+  width: 1px;
+  height: 11px;
+  background: var(--c-line-soft);
 }

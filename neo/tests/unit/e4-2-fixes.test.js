@@ -64,7 +64,7 @@ function road(id, list, over = {}) {
 
 function makeProject(roads, extra = {}) {
   return {
-    version: 6,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads,

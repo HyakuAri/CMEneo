@@ -31,10 +31,10 @@
  * | 3 | neo 断面版（已废弃） | v2 + `profile` + `spans`；`profile` 已被决策 D12 删除 |
  * | 4 | neo 车道版 | `lanes{count, divided, separator}` + `attach`；见决策 D12 |
  * | 5 | neo 路口版 | v4 + `junctions[]`（连接 provenance，D14 / D20） |
- * | 6 | neo 插入点版（当前） | v5 + `pins[]`（`X` 实体化的单点 provenance，D22） |
+ * | 6 | neo 插入点版 | v5 + `pins[]`（`X` 实体化的单点 provenance，D22） |
+ * | 7 | neo 地块版（当前，E-5 / D35） | v6 + 地块只认 `type`（删 `preset/z/typeIndex/closed/stroke`）；**v≤6 不再兼容** |
  *
- * 第 4.1 节的 typedef 写的是 `version: 2`，而第 4.8 节的完整示例是 `"version": 3`；
- * 本文档以 4.8 的示例为准，并保留 v2 / v3 作为可载入的中间版本，见 `l0-model/schema.js` 的 `migrate()`。
+ * `migrate()` 只接受 v7（旧版本直接报错）；道路的 JSON 形状从 v6 起未变。
  *
  * ── 分层（只准往下 import）────────────────────────────────────
  * ```
@@ -146,19 +146,19 @@
 /**
  * 区域（面）。Z 是**类型级共享值**，不可逐块调；
  * 洞与块对齐：`holes[0]` 属于 `points`，`holes[i]` 属于 `pieces[i-1]`（第 6.4 节，洞是一等环）。
+ *
+ * **E-5 定稿 / D35 / D36 修订（2026-12-05，用户授权）**：地块的数据形状换成 **存档 v7**，
+ * 只认 `type`；`preset` / `typeIndex` / `stroke` / `closed` 已退役（`closed` 是定义，不再是字段），
+ * `z` 由 `type` 推（-3 / -2 / -1）且**不落盘**（运行期由 `migrate` 补齐）。早于定稿的说明以定稿为准。
  * @typedef {Object} Region
  * @property {string} id
- * @property {'land'|'green'|'water'} type
- * @property {string} preset                生效预设 id（基础类型或特殊用地；`preset === type` 表示基础类型）
- * @property {number} z                     类型级 Z（land -3 < green -2 < water -1 < 道路 0）
- * @property {number} typeIndex             zoneRank：同 z 时的稳定次序
+ * @property {'land'|'green'|'water'} type   唯一权威：`z`、缺省 `fill`、同层次序都由它推
+ * @property {number} [z]                   类型级 Z（land -3 < green -2 < water -1 < 道路 0）；**运行期派生**，不落盘
  * @property {number[]} points              主块，stride 7
  * @property {number[][]} pieces            副块（多块区域），每项 stride 7
  * @property {number[][][]} holes           洞环，与 `[points, ...pieces]` 对齐
- * @property {string} fill
- * @property {string} stroke                常态不描边（第 2.4 节 E6），仅选中时另画强调边框
+ * @property {string} fill                  地块自己的填充色（不是路口面）；缺省由 type 给，可被用户覆盖
  * @property {number} opacity
- * @property {true} closed                  区域恒闭合
  * @property {boolean} visible
  * @property {boolean} locked
  * @property {string} name

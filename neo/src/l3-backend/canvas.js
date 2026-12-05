@@ -185,6 +185,8 @@ export function createCanvasBackend({ canvas, dpr = 1, background = null } = {})
         const rn = Math.floor(ring.length / STRIDE)
         ctx.moveTo(ring[0], ring[1])
         for (let i = 1; i < rn; i++) traceSegment(ring, i - 1, i, useBezier)
+        // E-5：子环的**闭合段**也要吃手柄（洞 / 副块是曲线环时不能只画弦）
+        if (useBezier && rn >= 3) traceSegment(ring, rn - 1, 0, true)
         ctx.closePath()
         total += rn
       }

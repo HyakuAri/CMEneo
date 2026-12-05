@@ -25,7 +25,7 @@
  */
 
 import { closestPoint, flatten, pointAt, segmentAt } from '../l0-geom/bezier.js'
-import { pointInRing, ringFromNodes } from '../l0-geom/polygon.js'
+import { pointInRing } from '../l0-geom/polygon.js'
 import { clipPolyline } from '../l0-geom/polyline.js'
 import { screenToWorld, worldToScreen } from '../l0-geom/view.js'
 import { parseId } from '../l0-model/ids.js'
@@ -58,13 +58,14 @@ import {
   quant,
   rectCorners,
   regionFillBlock,
+  regionFlatRings,
   regionRings,
   screenBBoxOf,
   textCornersWorld,
   toScreenPoints,
   worldBBoxOf,
 } from './geometry.js'
-import { featureEntry, formatAddress, nodeEntry, ringEntry, ringNodeEntry, segmentEntry, virtualEntry } from './selection.js'
+import { featureEntry, formatAddress, nodeEntry, ringEntry, ringNodeEntry, ringSegmentEntry, segmentEntry, virtualEntry } from './selection.js'
 import { virtualNodes } from './virtual.js'
 
 /** 命中半径（§2.2，一律 CSS px） */
@@ -151,8 +152,16 @@ function featureHitGeometry(rec, view, pt, radius) {
     return near.dist <= radius ? { type: 'line', dist: near.dist } : null
   }
   if (rec.kind === 'region') {
-    // 面只判"填充内"；环边 6px 是**子级**的事（§2.1 下排）
-    return regionFillBlock(feature, view, pt) >= 0 ? { type: 'area', dist: 0 } : null
+    // 与选道路同口径（D46 / B1）：**填充分区内**，或**贴住轮廓 6px** 都算命中。
+    // 道路是"中心线半宽 + 2px"，地块没有半宽，所以用"环边 6px"——
+    // 效果一致：靠近轮廓就能选中（子级仍是 手柄 → 节点 → 边 → 面）。
+    if (regionFillBlock(feature, view, pt) >= 0) return { type: 'area', dist: 0 }
+    let best = null
+    for (const ring of regionRings(feature)) {
+      const near = nearestOnPath(ring.points, true, view, pt)
+      if (near && near.dist <= HIT_RADIUS.ringEdge && (!best || near.dist < best)) best = near.dist
+    }
+    return best === null ? null : { type: 'area', dist: best }
   }
   if (rec.kind === 'poi') {
     const corners = poiCornersWorld(feature, view).map((p) => worldToScreen(view, p.x, p.y))
@@ -175,6 +184,8 @@ function featureHitGeometry(rec, view, pt, radius) {
 
 function hitPadOf(rec, view, radius) {
   if (rec.kind === 'road' || rec.kind === 'rail') return radius
+  // 地块的要素级命中含"环边 6px"（D46），粗筛盒子也要外扩同样的量
+  if (rec.kind === 'region') return HIT_RADIUS.ringEdge
   if (rec.kind === 'poi') return Math.max(POI_BOX.width, POI_BOX.height)
   if (rec.kind === 'text') return TEXT_BOX_PAD + (Number(rec.feature?.size) > 0 ? Number(rec.feature.size) : 17)
   return 0
@@ -215,6 +226,19 @@ function handleNodeOf(selection, kind, id) {
   const entry = entries[0]
   if (!entry || entry.type !== 'node' || entry.kind !== kind || entry.id !== id) return -1
   return Number.isInteger(entry.node) ? entry.node : -1
+}
+
+/**
+ * 环上的手柄（E-5）：只在该环上的**一个角**被单选时开放。
+ * @returns {{node:number, ring:number, hole:number|null}|null}
+ */
+function handleRingNodeOf(selection, kind, id) {
+  const entries = Array.isArray(selection?.entries) ? selection.entries : []
+  if (entries.length !== 1) return null
+  const entry = entries[0]
+  if (!entry || entry.type !== 'node' || entry.kind !== kind || entry.id !== id) return null
+  if (!Number.isInteger(entry.node) || !Number.isInteger(entry.ring)) return null
+  return { node: entry.node, ring: entry.ring, hole: entry.hole === undefined ? null : entry.hole }
 }
 
 function nodeKeyOf(points, index) {
@@ -333,8 +357,36 @@ function hitSub(ctx) {
     }
 
     if (rec.kind === 'region') {
+      const handleNode = handleRingNodeOf(selection, 'region', feature.id)
       for (const ring of regionRings(feature)) {
         const n = nodeCount(ring.points)
+        // ① 手柄（E-5）：只在这个环的这个角被单选时开放
+        if (handleNode && handleNode.ring === ring.ring && (handleNode.hole ?? null) === (ring.hole ?? null)) {
+          const node = getNode(ring.points, handleNode.node)
+          if (node) {
+            for (const side of ['in', 'out']) {
+              const hx = side === 'in' ? node.ix : node.ox
+              const hy = side === 'in' ? node.iy : node.oy
+              if (Math.abs(hx - node.x) < 1e-9 && Math.abs(hy - node.y) < 1e-9) continue
+              const h = worldToScreen(view, hx, hy)
+              const dist = Math.hypot(h.x - pt.x, h.y - pt.y)
+              if (dist <= HIT_RADIUS.handle) {
+                consider(
+                  {
+                    type: 'handle',
+                    handle: side,
+                    dist,
+                    entry: ringNodeEntry('region', feature.id, ring.ring, handleNode.node, ring.hole),
+                    feature,
+                    kind: 'region',
+                  },
+                  oi,
+                )
+              }
+            }
+          }
+        }
+        // ② 角（6 px）
         for (let i = 0; i < n; i++) {
           const s = worldToScreen(view, num(ring.points[i * 7]), num(ring.points[i * 7 + 1]))
           const dist = Math.hypot(s.x - pt.x, s.y - pt.y)
@@ -345,9 +397,19 @@ function hitSub(ctx) {
             )
           }
         }
+        // ③ 边（6 px）：E-5 起产出的是**环上的边**（`@k{ring}[h]s{seg}`），不再是整条环
         const near = nearestOnPath(ring.points, true, view, pt)
         if (near && near.dist <= HIT_RADIUS.ringEdge) {
-          consider({ type: 'ring', dist: near.dist, entry: ringEntry('region', feature.id, ring.ring, ring.hole), feature, kind: 'region' }, oi)
+          consider(
+            {
+              type: 'segment',
+              dist: near.dist,
+              entry: ringSegmentEntry('region', feature.id, ring.ring, near.from, ring.hole),
+              feature,
+              kind: 'region',
+            },
+            oi,
+          )
         }
       }
       const block = regionFillBlock(feature, view, pt)
@@ -458,11 +520,11 @@ function featureHitsRect(rec, view, rect) {
     return clipPolyline(flat, rect).length > 0
   }
   if (rec.kind === 'region') {
-    const rings = regionRings(feature).map((ring) => ({ ...ring, pairs: ringFromNodes(ring.points) }))
+    // 框选与点选同口径（组 1）：环按**贝塞尔展平**（原先只取节点弦 → 鼓包框不到）
+    const rings = regionFlatRings(feature, view)
     for (const ring of rings) {
       const poly = ring.pairs.map(([x, y]) => ({ x, y }))
-      if (poly.length > 1) poly.push({ ...poly[0] })
-      if (clipPolyline(poly, rect).length > 0) return true
+      if (poly.length > 1 && clipPolyline(poly, rect).length > 0) return true
     }
     // 边与矩形不相交时，还要判"矩形整个落在面里"
     for (const corner of rectCorners(rect)) {
@@ -507,9 +569,13 @@ export function boxTest(project, view, rect, options = {}) {
     stats.considered += 1
     if (!gate(rec, ctx)) continue
     // 2026-12-04 验收：框选**不按两级** —— 道路产出"节点 + 线段"两类独立条目；
-    // 其余要素（区域 / POI / 文字 / 底图）没有子级，仍按要素命中。
+    // E-5：地块产出"角 + 环上的边"（`@k{ring}[h]s{seg}`），也不落要素级。
     if (rec.kind === 'road' || rec.kind === 'rail') {
       pushRoadEntriesInRect(rec, worldRect, candidates)
+      continue
+    }
+    if (rec.kind === 'region') {
+      pushRegionEntriesInRect(rec, view, worldRect, candidates)
       continue
     }
     if (!featureHitsRect(rec, view, worldRect)) continue
@@ -540,5 +606,34 @@ function pushRoadEntriesInRect(rec, rect, out) {
       poly.push({ x: p.x, y: p.y })
     }
     if (clipPolyline(poly, rect).length > 0) out.push(segmentEntry(rec.kind, feature.id, s))
+  }
+}
+
+/** 一个地块落在矩形内的角与边（E-5；环恒闭合，段数 = 节点数） */
+function pushRegionEntriesInRect(rec, view, rect, out) {
+  const feature = rec.feature
+  const inside = (x, y) => x >= rect.minX && x <= rect.maxX && y >= rect.minY && y <= rect.maxY
+  for (const ring of regionRings(feature)) {
+    const points = ring.points
+    const n = nodeCount(points)
+    if (n < 3) continue
+    for (let i = 0; i < n; i++) {
+      const node = getNode(points, i)
+      if (node && inside(node.x, node.y)) {
+        out.push(ringNodeEntry('region', feature.id, ring.ring, i, ring.hole))
+      }
+    }
+    for (let s = 0; s < n; s++) {
+      const seg = segmentAt(points, s, true)
+      if (!seg) continue
+      const poly = []
+      for (let k = 0; k <= RECT_SAMPLES; k++) {
+        const p = pointAt(seg, k / RECT_SAMPLES)
+        poly.push({ x: p.x, y: p.y })
+      }
+      if (clipPolyline(poly, rect).length > 0) {
+        out.push(ringSegmentEntry('region', feature.id, ring.ring, s, ring.hole))
+      }
+    }
   }
 }

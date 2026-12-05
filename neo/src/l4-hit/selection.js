@@ -39,6 +39,7 @@ import {
   parseAddress,
   ringEntry,
   ringNodeEntry,
+  ringSegmentEntry,
   segmentEntry,
   virtualEntry,
 } from './address.js'
@@ -51,6 +52,7 @@ export {
   parseAddress,
   ringEntry,
   ringNodeEntry,
+  ringSegmentEntry,
   segmentEntry,
   virtualEntry,
 }
@@ -61,8 +63,8 @@ export const LEVELS = ['feature', 'sub']
 /** 子级条目的形态（同一层，按距离分开；虚拟节点与点同层，§6.8） */
 export const SUB_TYPES = ['segment', 'node', 'virtual', 'ring']
 
-/** 框选上限（规范 §7 / 决策 D18.6）：超出**拒绝**，不做部分结果 */
-export const BOX_SELECT_LIMIT = 2000
+// 框选**没有上限**（E-5 定稿 / D24.2）：删掉 `BOX_SELECT_LIMIT` 与整批拒绝分支。
+// 配套：`normalizeSelection` 用 Map 索引（2 万 × 2 万要素不卡）、高亮按计数全画、状态栏常显条数。
 
 /* ============================================================
  * 要素级条目是否更深 / 选区 ID
@@ -342,25 +344,21 @@ export function settleClick(selection, hit, modifiers, context = {}) {
 /**
  * 框选结算。
  *
- * - 候选超过 `options.limit`（默认 2000）→ **拒绝**：选区原样返回、`rejected = true`；
- * - 框选**永远落在要素级**：先把旧选区升到要素级，再运算，最后 `level = 'feature'`。
+ * - **没有上限**（E-5 定稿删掉了 `BOX_SELECT_LIMIT` 与"整批拒绝"）：框住多少就选多少；
+ * - 结果**落在子级**（点 / 段）：先把旧选区里的要素级条目展开成它自己的点与段，
+ *   这样 `+Shift` / `Alt` 的并、差、交才有意义。
  *
  * @param {object} project 仅用于规范化（可为 null）
  * @param {object} selection
- * @param {object[]} candidates 要素级候选（`l4-hit/index.js` 的 `boxTest`）
+ * @param {object[]} candidates 子级候选（`l4-hit/index.js` 的 `boxTest`）
  * @param {{shift?:boolean, alt?:boolean, ctrl?:boolean}} [modifiers]
- * @param {{limit?:number, normalize?:boolean}} [options]
- * @returns {{selection:object, rejected:boolean, reason:string|null, count:number, op:string, stats:object}}
+ * @param {{normalize?:boolean}} [options]
+ * @returns {{selection:object, count:number, op:string, stats:object}}
  */
 export function settleBox(project, selection, candidates, modifiers, options = {}) {
-  const limit = Number.isFinite(options.limit) ? options.limit : BOX_SELECT_LIMIT
   const list = dedupeEntries(candidates)
   const base = asSelection(selection)
   const op = resolveBoxOperation(modifiers)
-
-  if (list.length > limit) {
-    return { selection: base, rejected: true, reason: 'limit', count: list.length, op, stats: { kept: base.entries.length } }
-  }
 
   // 2026-12-04 验收：框选**不按两级** —— 结果就是"线段 + 点"的集合。
   // 已有选区里的要素级条目先展开成它自己的段 / 点，这样 +Shift / Alt 的并、差、交才有意义。
@@ -369,19 +367,42 @@ export function settleBox(project, selection, candidates, modifiers, options = {
   // 不变量 1：空集 → 空选区且粒度回 feature
   const fixed = { level: next.entries.length ? 'sub' : 'feature', entries: next.entries, active: next.active }
   if (options.normalize === false || !project) {
-    return { selection: fixed, rejected: false, reason: null, count: list.length, op, stats: { kept: fixed.entries.length } }
+    return { selection: fixed, count: list.length, op, stats: { kept: fixed.entries.length } }
   }
   const { selection: clean, stats } = normalizeSelection(project, fixed)
-  return { selection: clean, rejected: false, reason: null, count: list.length, op, stats }
+  return { selection: clean, count: list.length, op, stats }
 }
 
 /**
- * 要素级条目 → 它的全部节点 + 全部线段（框选混合叠加时用；非道路类返回原条目）。
+ * 要素级条目 → 它的全部子级条目（框选混合叠加时用）。
+ * - 道路 / 铁路 → 全部节点 + 全部线段；
+ * - 地块 → 每条环的**全部角 + 全部边**（E-5：环恒闭合，段数 = 节点数）；
+ * - 其余（POI / 文字 / 底图）没有子级，返回原条目。
  * @param {object} project @param {object} entry
  * @returns {object[]}
  */
 function expandFeatureEntry(project, entry) {
   if (!entry || entry.type !== 'feature') return [entry]
+  if (entry.kind === 'region') {
+    const feature = (Array.isArray(project?.regions) ? project.regions : []).find((item) => item && item.id === entry.id)
+    if (!feature) return [entry]
+    const rings = []
+    if (Array.isArray(feature.points)) rings.push({ points: feature.points, ring: 0, hole: null })
+    for (const [i, piece] of (Array.isArray(feature.pieces) ? feature.pieces : []).entries()) {
+      rings.push({ points: piece, ring: i + 1, hole: null })
+    }
+    for (const [r, list] of (Array.isArray(feature.holes) ? feature.holes : []).entries()) {
+      for (const [h, hole] of (Array.isArray(list) ? list : []).entries()) rings.push({ points: hole, ring: r, hole: h })
+    }
+    const out = []
+    for (const ring of rings) {
+      const n = nodeCountOf(ring.points)
+      if (n < 3) continue
+      for (let i = 0; i < n; i++) out.push(ringNodeEntry('region', entry.id, ring.ring, i, ring.hole))
+      for (let s = 0; s < n; s++) out.push(ringSegmentEntry('region', entry.id, ring.ring, s, ring.hole))
+    }
+    return out.length ? out : [entry]
+  }
   if (entry.kind !== 'road' && entry.kind !== 'rail') return [entry]
   const list = entry.kind === 'road' ? project?.roads : project?.rails
   const feature = (Array.isArray(list) ? list : []).find((item) => item && item.id === entry.id)
@@ -467,8 +488,11 @@ export function addressIsValid(feature, kind, entry) {
     if (!Number.isInteger(entry.ring) || entry.ring < 0 || entry.ring >= blocks) return false
     const ringPoints = ringOfRegion(feature, entry.ring, entry.hole)
     if (!ringPoints) return false
+    const n = nodeCountOf(ringPoints)
     if (entry.type === 'ring') return true
-    return Number.isInteger(entry.node) && entry.node >= 0 && entry.node < nodeCountOf(ringPoints)
+    // E-5：环上的边（`@k{ring}[h]s{seg}`）—— 环恒闭合，段数 = 节点数
+    if (entry.type === 'segment') return Number.isInteger(entry.seg) && entry.seg >= 0 && entry.seg < n
+    return Number.isInteger(entry.node) && entry.node >= 0 && entry.node < n
   }
   if (kind === 'road' || kind === 'rail') {
     const points = feature.points
@@ -507,11 +531,22 @@ export function normalizeSelection(project, selection) {
     text: project?.texts,
     basemap: project?.basemaps,
   }
-  const lookup = (kind, id) => {
+  /**
+   * `kind:id → 要素` 的懒建索引（E-5 定稿：取消框选上限后必须 O(1)）。
+   * 旧实现每次 `find` 一遍列表 → 2 万条目 × 2 万要素 = 4 亿次比较，会把主线程焊死。
+   * @type {Map<string, Map<string, object>>}
+   */
+  const indexes = new Map()
+  const indexOf = (kind) => {
+    let map = indexes.get(kind)
+    if (map) return map
+    map = new Map()
     const list = byKind[kind]
-    if (!Array.isArray(list)) return null
-    return list.find((f) => f && f.id === id) || null
+    if (Array.isArray(list)) for (const feature of list) if (feature && feature.id) map.set(feature.id, feature)
+    indexes.set(kind, map)
+    return map
   }
+  const lookup = (kind, id) => indexOf(kind).get(id) ?? null
 
   /** @type {object[]} */
   const kept = []

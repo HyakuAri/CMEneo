@@ -129,7 +129,9 @@ export function buildFakeScene(project, view) {
       key: `area:${region.id}:0`,
       kind: 'area',
       z: zKey(LAYER.area, GROUP.area, region.z, 0, seq++),
-      geometry: { type: 'polygon', points: region.points, closed: true, subpaths },
+      // E-5：**地块的环带手柄**，所以走 `bezier`（`polygon` 会忽略手柄、把曲线拍成多边形）；
+      // 填充语义不变（`closed` + `subpaths` 按 evenodd 挖洞，第 4.3 节）。
+      geometry: { type: 'bezier', points: region.points, closed: true, subpaths },
       // 区域常态无描边（第 2.4 节 E6）；选中强调边框属于 decorations
       style: baseStyle({ fill: region.fill, opacity: region.opacity }),
     })

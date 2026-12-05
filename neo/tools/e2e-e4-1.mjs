@@ -195,10 +195,21 @@ async function main() {
 
     await goto(`${BASE}?fixture=004-roundabout`)
     const tools = await evalJs('window.__neo.tools.list()')
-    check('A1 tools.list() 只有 select / pen', JSON.stringify(tools) === JSON.stringify(['select', 'pen']), JSON.stringify(tools))
+    // E-5.3：加了地块工具（第三个），断言跟着改 —— 不多不少
+    check('A1 tools.list() 是 select / pen / region', JSON.stringify(tools) === JSON.stringify(['select', 'pen', 'region']), JSON.stringify(tools))
 
     const buttons = await evalJs('[...document.querySelectorAll(".neo-toolbar__btn")].map(b => b.dataset.action)')
     check('A1 工具栏没有「节点」按钮', !buttons.includes('node-edit'), buttons.join(','))
+
+    const ctxMenu = await evalJs(`(() => {
+      const probe = (el) => {
+        const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+        el.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      return { dock: probe(document.querySelector('.neo-dock')), canvas: probe(document.querySelector('#map')) }
+    })()`)
+    check('右键浏览器菜单已屏蔽（外壳与画布）', ctxMenu.dock === true && ctxMenu.canvas === true, JSON.stringify(ctxMenu))
 
     const info = await evalJs(`(() => {
       const project = window.__neo.project
@@ -470,7 +481,7 @@ async function main() {
     const afterBatchX = await roadState()
     const pinNodes = afterBatchX.pins.map(p => p.node)
     check('P2/P5 闭合路批量 X 分割六处（含闭合段两个交点）',
-      beforeBatch.roads[0]?.closed && afterBatchX.version === 6 && afterBatchX.referenceOK &&
+      beforeBatch.roads[0]?.closed && afterBatchX.version === 7 && afterBatchX.referenceOK &&
       JSON.stringify(pinNodes) === '[1,2,5,6,8,9]' && afterBatchX.roads[0]?.points.length === 70, JSON.stringify(pinNodes))
     await shiftZ()
     const afterBatchZ = await roadState()
@@ -538,8 +549,8 @@ async function main() {
 
     await goto(`${BASE}?fixture=001-empty`)
     await toolbarClick('pen')
-    await drag(200, 420, 350, 260)
-    await drag(820, 420, 970, 580)
+    await drag(200, 420, 330, 260)
+    await drag(620, 420, 750, 560)
     await key('Enter', 'Enter', 13)
     await drawRoad([[515, 120], [515, 590]])
     await toolbarClick('select')
@@ -635,20 +646,36 @@ async function main() {
       draftBefore === 3 && draftDuring === 2 && draftAfter === 3,
       `${draftBefore} → ${draftDuring} → ${draftAfter}`)
 
-    // C8：右键菜单「简化（强制删点）」把 3 点直线压成 2 点
+    // C8：右键菜单「简化」删掉光标指着的那个点（D27：3 点直线 → 2 点）
     await goto(`${BASE}?fixture=003-crossroad`)
-    await click(300, 400)
-    await click(300, 400, { button: 'right' })
-    await sleep(120)
-    const simplifyRect = await evalJs(`(() => {
-      const b = [...document.querySelectorAll('.neo-menu button')].find((el) => el.textContent.includes('简化'))
-      if (!b) return null
-      const r = b.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    const simplifyTarget = await evalJs(`(() => {
+      const road = window.__neo.project.roads.find((r) => r.points.length === 21)
+      if (!road) return null
+      const v = window.__neo.getView()
+      const rect = document.querySelector('#app canvas').getBoundingClientRect()
+      return {
+        id: road.id,
+        x: (road.points[7] - v.baseX) * v.scale + v.offsetX + rect.left,
+        y: (road.points[8] - v.baseY) * v.scale + v.offsetY + rect.top,
+      }
     })()`)
-    if (simplifyRect) await click(simplifyRect.x, simplifyRect.y)
-    const simplified = await evalJs('window.__neo.project.roads[0].points.length / 7')
-    check('C8 简化 = 强制删点（3 点直线 → 2 点）', simplified === 2, `nodes=${simplified}`)
+    if (!simplifyTarget) {
+      check('C8 简化删掉光标指着的点（3 点 → 2 点）', false, '没有 3 点直路')
+    } else {
+      await click(simplifyTarget.x, simplifyTarget.y)
+      await click(simplifyTarget.x, simplifyTarget.y)
+      await click(simplifyTarget.x, simplifyTarget.y, { button: 'right' })
+      await sleep(120)
+      const simplifyRect = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('.neo-menu button')].find((el) => el.textContent.includes('简化'))
+        if (!b) return null
+        const r = b.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })()`)
+      if (simplifyRect) await click(simplifyRect.x, simplifyRect.y)
+      const simplified = await evalJs(`window.__neo.project.roads.find((r) => r.id === ${JSON.stringify(simplifyTarget.id)}).points.length / 7`)
+      check('C8 简化删掉光标指着的点（3 点 → 2 点）', simplified === 2, `nodes=${simplified}`)
+    }
 
     // 框选：待选橙色、确认蓝色、结果落在 sub（点 / 段独立）
     await goto(`${BASE}?fixture=001-empty`)
@@ -687,7 +714,7 @@ async function main() {
         info.labels.includes('road_ring L0 4n 环') && info.labels.includes('#0') && info.labels.includes('s0'),
         JSON.stringify(info.labels.slice(0, 8)))
       check('D26 面板与 __neo.debug() 都在',
-        info.panel && info.panelText.includes('ROADS') && info.api === 'function' &&
+        info.panel && info.panelText.includes('道路') && info.api === 'function' &&
         info.keys.some((key) => key.startsWith('dbg:dot:')),
         `panel=${info.panel} api=${info.api}`)
       const snapshotted = await evalJs('JSON.stringify({roads: window.__neo.debug().roads.map((r) => r.segmentLevels), events: window.__neo.debug().events.length})')

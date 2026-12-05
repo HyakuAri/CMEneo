@@ -5,14 +5,15 @@
  * 两级粒度 + 规范化，合在一起会越过 600 行上限。这里只放**纯字符串与条目互转**，
  * 没有业务运算，也不 import 任何模块。
  *
- * 地址语法（规范 §1）：
+ * 地址语法（规范 §1；E-5 定稿 §4 加了"环上的边"）：
  * | 条目 | 地址 | 例 |
  * |---|---|---|
  * | 要素 | `kind:id` | `road:road_5` |
  * | 段 | `kind:id@s{n}` | `road:road_5@s2` |
  * | 点 | `kind:id#n{n}` | `road:road_5#n3` |
- * | 环 | `kind:id@k{ring}` / 洞 `@k{ring}h{hole}` | `region:rg_2@k0` / `region:rg_2@k0h0` |
- * | 环上的点 | 环地址 + `#n{n}` | `region:rg_2@k0h0#n4` |
+ * | 环 | `kind:id@k{ring}` / 洞 `@k{ring}h{hole}` | `region:region_1@k0` / `region:region_1@k0h0` |
+ * | 环上的点 | 环地址 + `#n{n}` | `region:region_1@k0h0#n4` |
+ * | **环上的边** | `kind:id@k{ring}[h{hole}]s{seg}` | `region:region_1@k0h1s3`（E-5） |
  *
  * **两处下标口径**：`ring` 是块下标（0 = `points`，n = `pieces[n-1]`）；
  * `hole` 是 `holes[ring]` 的 **0 基下标**（规范举例的 `k0h1` 是口语"第 1 个洞"，落码写成 `k0h0`）。
@@ -77,6 +78,17 @@ export function virtualEntry(kind, id, t, seg) {
 }
 
 /**
+ * 环上的边条目（E-5 定稿 §4）：`region:region_1@k0h1s3`。
+ * 与道路的段条目是同一个 `type: 'segment'`，区别只在带 `ring`（以及可能的 `hole`）。
+ * @param {string} kind @param {string} id @param {number} ring @param {number} seg @param {number|null} [hole]
+ */
+export function ringSegmentEntry(kind, id, ring, seg, hole = null) {
+  const entry = { kind, id, type: 'segment', seg, ring }
+  if (hole !== null && hole !== undefined) entry.hole = hole
+  return entry
+}
+
+/**
  * 条目 → 地址串。
  * @param {object} entry
  * @returns {string}
@@ -87,16 +99,29 @@ export function formatAddress(entry) {
   const id = String(entry.id ?? '')
   if (!kind || !id) return ''
   let out = `${kind}:${id}`
-  if (entry.type === 'segment') out += `@s${entry.seg}`
+  if (entry.type === 'segment') {
+    // 环上的边：`@k{ring}[h{hole}]s{seg}`；道路的段仍是 `@s{seg}`
+    if (entry.ring !== undefined && entry.ring !== null) {
+      out += `@k${entry.ring}`
+      if (entry.hole !== undefined && entry.hole !== null) out += `h${entry.hole}`
+      out += `s${entry.seg}`
+    } else {
+      out += `@s${entry.seg}`
+    }
+  }
   if (entry.type === 'virtual') out += `@v${Number(entry.t ?? 0).toFixed(6)}`
-  if (entry.type === 'ring' || entry.ring !== undefined) {
+  if (entry.type === 'ring' || (entry.type === 'node' && entry.ring !== undefined)) {
     out += `@k${entry.ring}`
     if (entry.hole !== undefined && entry.hole !== null) out += `h${entry.hole}`
   }
-  if (entry.type === 'node' || (entry.node !== undefined && entry.type !== 'ring')) out += `#n${entry.node}`
+  if (entry.type === 'node' || (entry.node !== undefined && entry.type !== 'ring' && entry.type !== 'segment')) {
+    out += `#n${entry.node}`
+  }
   return out
 }
 
+/** 环上的边：`@k{ring}[h{hole}]s{seg}`（先于通用正则匹配，避免多分支歧义） */
+const RING_SEGMENT_RE = /^([a-z]+):([A-Za-z0-9_]+)@k(\d+)(?:h(\d+))?s(\d+)$/
 const ADDRESS_RE = /^([a-z]+):([A-Za-z0-9_]+)(?:@s(\d+)|@v(\d+(?:\.\d+)?)|@k(\d+)(?:h(\d+))?)?(?:#n(\d+))?$/
 
 /**
@@ -105,7 +130,12 @@ const ADDRESS_RE = /^([a-z]+):([A-Za-z0-9_]+)(?:@s(\d+)|@v(\d+(?:\.\d+)?)|@k(\d+
  * @returns {object|null}
  */
 export function parseAddress(address) {
-  const m = ADDRESS_RE.exec(String(address ?? ''))
+  const text = String(address ?? '')
+  const ringSegment = RING_SEGMENT_RE.exec(text)
+  if (ringSegment) {
+    return ringSegmentEntry(ringSegment[1], ringSegment[2], Number(ringSegment[3]), Number(ringSegment[5]), ringSegment[4] !== undefined ? Number(ringSegment[4]) : null)
+  }
+  const m = ADDRESS_RE.exec(text)
   if (!m) return null
   const kind = m[1]
   const id = m[2]

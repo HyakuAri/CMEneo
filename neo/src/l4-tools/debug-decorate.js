@@ -9,6 +9,9 @@
  * - 每条路：`road_1 L0 4n 环`（id / level / 节点数 / 是否闭合）
  * - 每个节点：`#i`（选中绿、悬停橙、其余暗红）+ 小圆点
  * - 每个线段：`s{i}`（有 spans 时带 `L{level}`；选中绿）
+ * - **每个地块 / 每条环 / 每个角 / 每条边**（E-5 增补，与道路同一套写法）：
+ *   `region_1 land z-3 2块 2洞`、`#i`（主环）/ `h0#i`（洞）/ `k1#i`（副块）、
+ *   `s{i}` / `h0s{i}` / `k1s{i}`，副块与洞另有一行 `h0 3n` 的环标签
  * - junction：`J{i}` 环；pin：`P{i}`
  * - 悬停命中：光标旁 `road_1#n2 d=3.1px`
  * - 吸附目标：目标处 `SNAP node road_1#n3 d=4.2`
@@ -17,6 +20,8 @@
 import { isDebug } from '../debug.js'
 import { getNode, nodeCount } from '../l0-model/nodes.js'
 import { screenToWorld } from '../l0-geom/view.js'
+import { regionRings } from '../l4-hit/geometry.js'
+import { detectRegionIllegal } from '../l0-geom/region-legal.js'
 import { rangesPerSegment } from '../l5-commands/ranges.js'
 import { addressOf } from '../debug-log.js'
 
@@ -25,6 +30,8 @@ export { addressOf }
 const ROAD_COLOR = '#7B3FA0'
 const NODE_COLOR = '#B03A2E'
 const SEG_COLOR = '#1F618D'
+const REGION_COLOR = '#00695C'
+const RING_COLOR = '#4E342E'
 const SEL_COLOR = '#0B7A44'
 const HOVER_COLOR = '#D35400'
 const JUNCTION_COLOR = '#C2185B'
@@ -69,6 +76,78 @@ export function segmentLevels(road) {
   return Array.from({ length: segCount }, (_, s) =>
     per[s] && Number.isFinite(per[s].level) ? per[s].level : (road?.level ?? 0),
   )
+}
+
+/**
+ * 环的短标签（就是地址里 `@k…h…` 去掉 `@`）：
+ * 主环 `''`、洞 `h0`、副块 `k1`、副块的洞 `k1h0`。
+ * 画布上的角 / 边编号前都带它，所以不同环的同号角不会互相冒充。
+ * @param {{ring:number, hole:number|null}} ring
+ */
+export function ringTagOf(ring) {
+  const hole = ring?.hole === undefined || ring?.hole === null ? '' : `h${ring.hole}`
+  const block = Number.isInteger(ring?.ring) && ring.ring > 0 ? `k${ring.ring}` : ''
+  return `${block}${hole}`
+}
+
+/** 地块面板摘要（`main.js` 调用）：每块两行 —— 要素一行、环清单一行 */
+export function regionDebugLines(regions, limit = 8) {
+  const lines = []
+  for (const region of (regions ?? []).slice(0, limit)) {
+    const rings = regionRings(region)
+    const blocks = rings.filter((ring) => ring.hole === null).length
+    const holes = rings.length - blocks
+    lines.push(
+      `${region.id} ${region.type} z${region.z ?? 0} ${blocks}块${holes ? ` ${holes}洞` : ''}${region.locked ? ' 锁' : ''}`,
+    )
+    if (rings.length) {
+      lines.push(`  ${rings.map((ring) => `${ringTagOf(ring) || 'k0'} ${nodeCount(ring.points)}n`).join('  ')}`)
+    }
+  }
+  return lines
+}
+
+/**
+ * 地块的调试快照（`__neo.debug().regions`）：每条环一条记录，
+ * 带环地址、逐点坐标、逐边地址 —— 复制出去就能对上画布上的编号。
+ */
+export function regionDebugSnapshot(regions) {
+  return (regions ?? []).map((region) => {
+    // E-5 组 2：这块是不是非法形状（自交 / 洞越界 / 副块重叠）+ 原因。
+    // 只在 `__neo.debug()`（按需导出）里算：检测是 O(展平点数²)，不进每帧的面板。
+    let check = null
+    try {
+      check = detectRegionIllegal(region)
+    } catch {
+      check = null
+    }
+    return {
+      id: region.id,
+      type: region.type,
+      z: region.z,
+      visible: region.visible !== false,
+      locked: region.locked === true,
+      illegal: !!check?.illegal,
+      illegalReason: check?.reason ?? null,
+      detect: check?.stats ?? null,
+      nodes: Math.round((region.points?.length ?? 0) / 7),
+      pieces: (region.pieces ?? []).map((piece) => Math.round((piece?.length ?? 0) / 7)),
+      holes: (region.holes ?? []).map((list) => (list ?? []).map((hole) => Math.round((hole?.length ?? 0) / 7))),
+      rings: regionRings(region).map((ring) => {
+        const n = nodeCount(ring.points)
+        return {
+          ring: ring.ring,
+          hole: ring.hole,
+          nodes: n,
+          address: addressOf({ kind: 'region', id: region.id, type: 'ring', ring: ring.ring, hole: ring.hole }),
+          points: Array.from({ length: n }, (_, i) => [ring.points[i * 7], ring.points[i * 7 + 1], ring.points[i * 7 + 2]]),
+          segments: Array.from({ length: n }, (_, s) =>
+            addressOf({ kind: 'region', id: region.id, type: 'segment', seg: s, ring: ring.ring, hole: ring.hole }),
+          ),
+        }
+      }),
+    }
+  })
 }
 
 /**
@@ -173,6 +252,113 @@ export function debugDecorations(project, view, ctx = {}) {
     }
   }
 
+  // ── 地块：每块 / 每条环（主环 + 副块 + 洞）/ 每个角 / 每条边（E-5）──
+  const regionVisible = (project?.regions ?? []).filter((region) => {
+    if (!region || !Array.isArray(region.points)) return false
+    if (region.visible === false) return false
+    for (const ring of regionRings(region)) {
+      const n = nodeCount(ring.points)
+      for (let i = 0; i < n; i++) {
+        const node = getNode(ring.points, i)
+        if (node && inView(view, node.x, node.y)) return true
+      }
+    }
+    return false
+  })
+  const onlyRegions = regionVisible.length > 24
+    ? regionVisible.filter((region) => {
+        if (hoverEntry && hoverEntry.id === region.id) return true
+        return (ctx.selection?.entries ?? []).some((entry) => entry.id === region.id)
+      })
+    : regionVisible
+
+  for (const region of onlyRegions) {
+    const rings = regionRings(region)
+    const blocks = rings.filter((ring) => ring.hole === null).length
+    const holes = rings.length - blocks
+    const head = rings[0] ? getNode(rings[0].points, 0) : null
+    if (head && inView(view, head.x, head.y)) {
+      out.push(
+        textItem(
+          `dbg:region:${region.id}`,
+          head.x,
+          head.y - 16 / scale,
+          `${region.id} ${region.type} z${region.z ?? 0} ${blocks}块${holes ? ` ${holes}洞` : ''}${region.locked ? ' 锁' : ''}`,
+          REGION_COLOR,
+          11,
+        ),
+      )
+    }
+    for (const ring of rings) {
+      const n = nodeCount(ring.points)
+      const tag = ringTagOf(ring)
+      const ringHead = getNode(ring.points, 0)
+      // 主环由地块那一行代表；洞 / 副块再单独标一行（`h0 3n` / `k1 4n`）
+      if (ringHead && tag && inView(view, ringHead.x, ringHead.y)) {
+        out.push(
+          textItem(
+            `dbg:region-ring:${region.id}:${ring.ring}:${ring.hole ?? 'x'}`,
+            ringHead.x,
+            ringHead.y + 24 / scale,
+            `${tag} ${n}n`,
+            RING_COLOR,
+            10,
+          ),
+        )
+      }
+      for (let i = 0; i < n; i++) {
+        const node = getNode(ring.points, i)
+        if (!node || !inView(view, node.x, node.y)) continue
+        const key = addressOf({ kind: 'region', id: region.id, type: 'node', node: i, ring: ring.ring, hole: ring.hole })
+        const isHover = hoverAddress === key
+        const isSel = selected.has(key)
+        const suffix = `${region.id}:${ring.ring}:${ring.hole ?? 'x'}:${i}`
+        out.push(
+          circleItem(
+            `dbg:region-dot:${suffix}`,
+            node.x,
+            node.y,
+            3.4 / scale,
+            isSel ? SEL_COLOR : isHover ? HOVER_COLOR : '#FFFFFF',
+            isSel || isHover ? '#FFFFFF' : NODE_COLOR,
+            isSel || isHover ? 2 : 1.2,
+          ),
+        )
+        out.push(
+          textItem(
+            `dbg:region-node:${suffix}`,
+            node.x,
+            node.y + 11 / scale,
+            `${tag}#${i}`,
+            isSel ? SEL_COLOR : isHover ? HOVER_COLOR : NODE_COLOR,
+            10,
+          ),
+        )
+      }
+      for (let s = 0; s < n; s++) {
+        const a = getNode(ring.points, s)
+        const b = getNode(ring.points, (s + 1) % n)
+        if (!a || !b) continue
+        const mx = (a.x + b.x) / 2
+        const my = (a.y + b.y) / 2
+        if (!inView(view, mx, my)) continue
+        const key = addressOf({ kind: 'region', id: region.id, type: 'segment', seg: s, ring: ring.ring, hole: ring.hole })
+        const isHover = hoverAddress === key
+        const isSel = selected.has(key)
+        out.push(
+          textItem(
+            `dbg:region-seg:${region.id}:${ring.ring}:${ring.hole ?? 'x'}:${s}`,
+            mx,
+            my - 9 / scale,
+            `${tag}s${s}`,
+            isSel ? SEL_COLOR : isHover ? HOVER_COLOR : SEG_COLOR,
+            10,
+          ),
+        )
+      }
+    }
+  }
+
   // junction / pin：同一坐标只标一次
   const junctionSeen = new Set()
   for (const [index, junction] of (project?.junctions ?? []).entries()) {
@@ -195,9 +381,10 @@ export function debugDecorations(project, view, ctx = {}) {
     out.push(textItem(`dbg:pin:${index}`, node.x, node.y + 21 / scale, `P${index + 1}`, PIN_COLOR, 9))
   }
 
-  // 悬停命中：光标旁
-  if (hoverEntry && status.cursor) {
-    const world = screenToWorld(view, status.cursor.x, status.cursor.y)
+  // 悬停命中：光标旁（屏幕坐标点只认 `cursorScreen`，见 B2）
+  const hoverCursor = status?.cursorScreen ?? (status?.cursor && typeof status.cursor === 'object' ? status.cursor : null)
+  if (hoverEntry && hoverCursor) {
+    const world = screenToWorld(view, hoverCursor.x, hoverCursor.y)
     const dist = Number(status.hit?.dist ?? 0)
     out.push(
       textItem('dbg:hover', world.x, world.y - 26 / scale, `${hoverAddress} d=${dist.toFixed(1)}px`, HOVER_COLOR, 11, 'left'),

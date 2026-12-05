@@ -245,14 +245,25 @@ export function moveNodes(project, entries, dx, dy) {
  * - 把手：把手是**段自己的**控制点 —— `节点 k` 的 `out` 属于段 `k`，`in` 属于段 `k-1`，
  *   所以只搬"属于被选段"的那一侧，另一侧不动 → 相邻段自然变成 `/` 和 `\`；
  * - 同一节点被两个相邻选中段共用时，位置只搬一次（位移相同）；
- * - 闭合路的最后一段是 `n-1 → 0`。
+ * - 闭合路的最后一段是 `n-1 → 0`；
+ * - **E-5**：地块的"环上的边"同一条口径（`kind:'region'` + `ring` / `hole`；环恒闭合）。
  *
  * @param {object} project
- * @param {Array<{id:string, segment:number}>} items 线段条目
+ * @param {Array<{id:string, segment:number, kind?:string, ring?:number, hole?:number|null}>} items
  * @param {number} dx @param {number} dy
  */
 export function moveSegments(project, items, dx, dy) {
   if (!project || (!dx && !dy) || !Array.isArray(items) || !items.length) return project
+  const roadItems = items.filter((item) => item && item.kind !== 'region')
+  const regionItems = items.filter((item) => item && item.kind === 'region')
+  let next = project
+  if (roadItems.length) next = moveRoadSegments(next, roadItems, dx, dy)
+  if (regionItems.length) next = moveRegionSegments(next, regionItems, dx, dy)
+  return next
+}
+
+/** 一条路上的若干段（闭合路的最后一段是 `n-1 → 0`） */
+function moveRoadSegments(project, items, dx, dy) {
   const byRoad = new Map()
   for (const item of items) {
     if (!item || !item.id || !Number.isInteger(item.segment)) continue
@@ -271,30 +282,76 @@ export function moveSegments(project, items, dx, dy) {
     const last = road.closed ? n - 1 : n - 2
     const segments = [...wanted].filter((s) => Number.isInteger(s) && s >= 0 && s <= last)
     if (!segments.length) return road
-    const picked = new Set(segments)
-    const out = road.points.slice()
-    const movedNodes = new Set()
-    for (const s of segments) {
-      movedNodes.add(s)
-      movedNodes.add((s + 1) % n)
-    }
-    for (const k of movedNodes) {
-      const b = k * STRIDE
-      out[b] += dx
-      out[b + 1] += dy
-      if (picked.has((k - 1 + n) % n)) {
-        out[b + 3] += dx
-        out[b + 4] += dy
-      }
-      if (picked.has(k)) {
-        out[b + 5] += dx
-        out[b + 6] += dy
-      }
-    }
+    const out = shiftRingSegments(road.points, segments, n, dx, dy)
     changed = true
     return { ...road, points: out }
   })
   return changed ? { ...project, roads } : project
+}
+
+/** 地块的环上若干段（环恒闭合，`seg` 与节点下标同域） */
+function moveRegionSegments(project, items, dx, dy) {
+  const byRing = new Map()
+  for (const item of items) {
+    if (!item || !item.id || !Number.isInteger(item.segment)) continue
+    const key = `${item.id}|${item.ring ?? 0}|${item.hole ?? ''}`
+    let bucket = byRing.get(key)
+    if (!bucket) byRing.set(key, (bucket = { id: item.id, ring: item.ring ?? 0, hole: item.hole ?? null, segs: new Set() }))
+    bucket.segs.add(item.segment)
+  }
+  if (!byRing.size) return project
+
+  let changed = false
+  const regions = (project.regions ?? []).map((region) => {
+    if (!region || region.locked === true) return region
+    let working = region
+    for (const bucket of byRing.values()) {
+      if (bucket.id !== region.id) continue
+      const points = targetPointsOf(working, 'region', bucket)
+      if (!Array.isArray(points)) continue
+      const n = Math.floor(points.length / STRIDE)
+      if (n < 3) continue
+      const segments = [...bucket.segs].filter((s) => Number.isInteger(s) && s >= 0 && s < n)
+      if (!segments.length) continue
+      const moved = shiftRingSegments(points, segments, n, dx, dy)
+      const replaced = replacePoints(working, 'region', bucket, moved)
+      if (!replaced) continue
+      working = replaced
+      changed = true
+    }
+    return working
+  })
+  return changed ? { ...project, regions } : project
+}
+
+/**
+ * 段位移的公共算术：被选段的两个端点走，只有"属于被选段"的那侧把手跟走。
+ * @param {number[]} points stride 7
+ * @param {number[]} segments 段下标（环 / 闭合路：`s → (s+1) % n`）
+ * @param {number} n 节点数
+ */
+function shiftRingSegments(points, segments, n, dx, dy) {
+  const picked = new Set(segments)
+  const out = points.slice()
+  const movedNodes = new Set()
+  for (const s of picked) {
+    movedNodes.add(s % n)
+    movedNodes.add((s + 1) % n)
+  }
+  for (const k of movedNodes) {
+    const b = k * STRIDE
+    out[b] += dx
+    out[b + 1] += dy
+    if (picked.has((k - 1 + n) % n)) {
+      out[b + 3] += dx
+      out[b + 4] += dy
+    }
+    if (picked.has(k)) {
+      out[b + 5] += dx
+      out[b + 6] += dy
+    }
+  }
+  return out
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createView } from '../../src/l0-geom/view.js'
 import { segmentCountOf } from '../../src/l0-model/nodes.js'
 import { boxTest, createFilters, drawOrderFromScene, hitTest, sharedNodeGroup } from '../../src/l4-hit/index.js'
+import { regionFillBlock } from '../../src/l4-hit/geometry.js'
 import { nodeEntry } from '../../src/l4-hit/selection.js'
 
 /**
@@ -25,7 +26,7 @@ function nh(x, y, ix, iy, ox, oy, z = 0) {
 
 function makeProject(over = {}) {
   return {
-    version: 4,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads: [],
@@ -124,28 +125,29 @@ describe('§13-1 命中半径的边界值（5.99 / 6.01）', () => {
     expect(offHandle.hit.type).toBe('segment')
   })
 
-  it('环边 6 px：-5.99 中环、-6.01 不中；填充内部是面', () => {
+  it('环边 6 px：-5.99 中环上的边、-6.01 不中；填充内部是面', () => {
     const square = [n(0, 0), n(2, 0), n(2, 2), n(0, 2)]
     const project = makeProject({ regions: [makeRegion('region_1', square)] })
 
+    // E-5：子级命中环边时产出的是"环上的边"（`@k0s3`），不再是整条环
     expect(hitTest(project, VIEW, { x: -5.99, y: 200 }, { level: 'sub' }).hit).toMatchObject({
-      type: 'ring',
-      address: 'region:region_1@k0',
+      type: 'segment',
+      address: 'region:region_1@k0s3',
     })
     expect(hitTest(project, VIEW, { x: -6.01, y: 200 }, { level: 'sub' }).hit).toBeNull()
     expect(hitTest(project, VIEW, { x: 200, y: 200 }, { level: 'sub' }).hit.type).toBe('area')
     expect(hitTest(project, VIEW, { x: 200, y: 200 }).hit.type).toBe('area')
   })
 
-  it('洞内不算命中（evenodd），洞边 6 px 内算环边', () => {
+  it('洞内不算命中（evenodd），洞边 6 px 内算环上的边', () => {
     const hole = [n(0.5, 0.5), n(1.5, 0.5), n(1.5, 1.5), n(0.5, 1.5)]
     const project = makeProject({
       regions: [makeRegion('region_1', [n(0, 0), n(2, 0), n(2, 2), n(0, 2)], { holes: [[hole.flat()]] })],
     })
     expect(hitTest(project, VIEW, { x: 200, y: 200 }).hit).toBeNull() // 洞正中心
     expect(hitTest(project, VIEW, { x: 200, y: 105 }, { level: 'sub' }).hit).toMatchObject({
-      type: 'ring',
-      address: 'region:region_1@k0h0',
+      type: 'segment',
+      address: 'region:region_1@k0h0s0',
     })
   })
 })
@@ -162,7 +164,7 @@ describe('面：甜甜圈 / 咬一口 / 洞中岛', () => {
 
     expect(hitTest(project, VIEW, { x: 200, y: 300 }).hit).toBeNull() // 缺口内（屏幕 y 200..400）不算填充
     expect(hitTest(project, VIEW, { x: 200, y: 100 }).hit.type).toBe('area') // 缺口下方的实体照常命中
-    expect(hitTest(project, VIEW, { x: 200, y: 195 }, { level: 'sub' }).hit.type).toBe('ring') // 缺口边 = 环边
+    expect(hitTest(project, VIEW, { x: 200, y: 195 }, { level: 'sub' }).hit.type).toBe('segment') // 缺口边 = 环上的边
   })
 
   it('洞中岛（三层嵌套）按 evenodd 算回填充', () => {
@@ -176,6 +178,86 @@ describe('面：甜甜圈 / 咬一口 / 洞中岛', () => {
     expect(hitTest(project, VIEW, { x: 200, y: 200 }).hit.type).toBe('area') // 岛上：3 次穿越 = 奇数
     expect(hitTest(project, VIEW, { x: 120, y: 200 }).hit).toBeNull() // 洞里：2 次 = 偶数
     expect(hitTest(project, VIEW, { x: 20, y: 200 }).hit.type).toBe('area') // 环上：1 次
+  })
+})
+
+/* ============================================================
+ * 曲线口径（E-5 组 1：B1 / B3 / B4 / B5 的根）
+ *
+ * 约定：view.scale = 200 px/km，所以 **1 px = 0.005 km**；环边带 = 6 px = 0.03 km。
+ * 这一组全都取"弦外、曲线内、且离环边 > 6px"的点 —— 弦口径必红、曲线口径必绿。
+ * ============================================================ */
+
+describe('地块的曲线口径（画面 = 命中）', () => {
+  it('B4：手柄把下边鼓到 y=−0.9，鼓包里的点得中', () => {
+    // 2×2 方块，下边是三次曲线、鼓到 y=−0.9（屏幕 y = −180；弦是 y = 0）
+    const ring = [nh(0, 0, 0, 0, 0.8, -1.2), nh(2, 0, 1.2, -1.2, 2, 0), n(2, 2), n(0, 2)]
+    const project = makeProject({ regions: [makeRegion('region_1', ring)] })
+
+    // 屏幕 (200, −120)：曲线内、弦外（到曲线 60 px，到弦 120 px）→ 只有曲线口径能中
+    expect(hitTest(project, VIEW, { x: 200, y: -120 }).hit).toMatchObject({ type: 'area', kind: 'region' })
+    // 鼓包外面（y = −220 屏幕，比 −0.9 还远）→ 不中
+    expect(hitTest(project, VIEW, { x: 200, y: -220 }).hit).toBeNull()
+  })
+
+  it('B1：贴住环边 6 px 也算要素级命中（与选道路同口径），6 px 外不算', () => {
+    const square = [n(0, 0), n(2, 0), n(2, 2), n(0, 2)]
+    const project = makeProject({ regions: [makeRegion('region_1', square)] })
+    // 方块左边界在屏幕 x = 0；−5.99 / −6.01 是 6 px 的两侧
+    expect(hitTest(project, VIEW, { x: -5.99, y: 200 }).hit).toMatchObject({ type: 'area', kind: 'region' })
+    expect(hitTest(project, VIEW, { x: -6.01, y: 200 }).hit).toBeNull()
+  })
+
+  it('B3：洞跨出主环右边界 → 曲线右侧（弦外）的点仍然得中', () => {
+    // 主环：右边用曲线鼓到 x = 2.675（y = 1 处）；上边界还是 y ∈ [0,2]
+    const main = [n(0, 0), nh(2, 0, 2, -0.8, 2.9, 0.7), nh(2, 2, 2.9, 1.3, 2, 2.8), n(0, 2)]
+    // 洞从上边压进来（y ∈ [1,3]），盖住主环右上角 —— 就是"洞的拓扑跨出主环"
+    const hole = [n(1.5, 1), n(3, 1), n(3, 3), n(1.5, 3)]
+    const project = makeProject({ regions: [makeRegion('region_1', main, { holes: [[hole.flat()]] })] })
+
+    // 屏幕 (460, 180) = 世界 (2.3, 0.9)：曲线内（鼓到 2.675）、弦外（弦在 x = 2）、不在洞里
+    expect(hitTest(project, VIEW, { x: 460, y: 180 }).hit).toMatchObject({ type: 'area' })
+    // 洞里（世界 (2.3, 1.5)）→ evenodd 不算填充，也离边 > 6 px → 空地
+    expect(hitTest(project, VIEW, { x: 460, y: 300 }).hit).toBeNull()
+  })
+
+  it('B12：洞被拖出主环后，evenodd 填起来的那一块也点得中（D48 拍板 2）', () => {
+    // 主环 0..4；洞 (1,1)-(3,5) 上探出 1 km。探出那段在 evenodd 下**被填上**（看得见），
+    // 但它不在任何外环里 → 以前返回 -1（点不中）。现在按"包含它的洞环所属块"归到主块 @k0。
+    const main = [n(0, 0), n(4, 0), n(4, 4), n(0, 4)]
+    const hole = [n(1, 1), n(3, 1), n(3, 5), n(1, 5)]
+    const project = makeProject({ regions: [makeRegion('region_1', main, { holes: [[hole.flat()]] })] })
+
+    const fill = hitTest(project, VIEW, { x: 400, y: 900 }) // 世界 (2, 4.5)：只在洞环里
+    expect(fill.hit).toMatchObject({ type: 'area', kind: 'region' })
+    expect(fill.hit.entry).toMatchObject({ kind: 'region', id: 'region_1' })
+    // 块号就是"洞环所属的块"（主块 k0），不是 -1
+    expect(regionFillBlock(project.regions[0], VIEW, { x: 400, y: 900 })).toBe(0)
+    // 子级同口径：面命中给的是 k0 的 ring 条目
+    expect(hitTest(project, VIEW, { x: 400, y: 900 }, { level: 'sub' }).hit).toMatchObject({ type: 'area' })
+
+    // 洞里（世界 (2,2)）：evenodd 不算填充、离边 > 6 px → 空地
+    expect(hitTest(project, VIEW, { x: 400, y: 400 }).hit).toBeNull()
+    // 探出段外面（世界 (2,5.5)）→ 空地
+    expect(hitTest(project, VIEW, { x: 400, y: 1100 }).hit).toBeNull()
+  })
+
+  it('B5：简化（删一个点）后新段鼓出去，鼓出的地方也点得中', () => {
+    // 4 点圆角方 → 删掉 #1：新段 cubic((0,0)|out=(0.4,0) → (2,2)|in=(2.4,2)) 鼓到 (1.3,1.0)
+    const ring = [nh(0, 0, -0.4, 0, 0.4, 0), nh(2, 0, 2, -0.4, 2, 0.4), nh(2, 2, 2.4, 2, 1.6, 2), nh(0, 2, 0, 2.4, 0, 1.6)]
+    const simplified = [ring.slice(0, 7), ...ring.slice(14)].flat()
+    const project = makeProject({ regions: [makeRegion('region_1', simplified)] })
+
+    // 世界 (1.2, 1.0) = 屏幕 (240, 200)：新段鼓包内（曲线在 x = 1.3）、弦（对角线 x = 1）外
+    expect(hitTest(project, VIEW, { x: 240, y: 200 }).hit).toMatchObject({ type: 'area' })
+  })
+
+  it('框选同样按曲线：只框住鼓包的框能框到地块', () => {
+    const ring = [nh(0, 0, 0, 0, 0.8, -1.2), nh(2, 0, 1.2, -1.2, 2, 0), n(2, 2), n(0, 2)]
+    const project = makeProject({ regions: [makeRegion('region_1', ring)] })
+    // 屏幕 y ∈ [−180, −100]：整块框在弦外，只与鼓包相交
+    const result = boxTest(project, VIEW, { minX: 250, minY: -180, maxX: 350, maxY: -100 })
+    expect(result.candidates.map((entry) => entry.id)).toEqual(['region_1'])
   })
 })
 

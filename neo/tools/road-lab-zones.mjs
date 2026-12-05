@@ -509,7 +509,7 @@ export function buildRoadLab({ stress = 1, fillerRoads = I_FILLERS } = {}) {
     ...zoneI(stress, fillerRoads),
   ]
   return {
-    version: 6,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: LAB_SIZE, height: LAB_SIZE },
     roads,

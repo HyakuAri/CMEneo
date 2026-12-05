@@ -9,6 +9,7 @@
  * 滚轮缩放在 `main.js` 里（原有装配），这里不重复接。
  */
 
+import { isDebug } from '../debug.js'
 import { record } from '../debug-log.js'
 
 function screensOf(canvas, event) {
@@ -57,7 +58,10 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
   function idleCursor() {
     if (pan) return 'grabbing'
     if (spaceHeld) return 'grab'
-    return tools.status()?.cursor || 'default'
+    // B2：CSS 光标只认 `cursorCss`（字符串）；拿不到就回 default。
+    // 以前这里读 `status().cursor`，而它被同名键覆盖成了 `{x,y}` → `style.cursor` 赋值非法 → 光标卡死。
+    const css = tools.status()?.cursorCss
+    return typeof css === 'string' && css ? css : 'default'
   }
 
   function onPointerDown(event) {
@@ -108,6 +112,12 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
   function onPointerMove(event) {
     const screen = screensOf(canvas, event)
     if (pan) {
+      // B2：手指/按键已经松开却还在 pan（pointerup 丢了）→ 当场自愈，否则后续左键全部被当平移
+      if (event.buttons === 0) {
+        endPan()
+        setCursor(idleCursor())
+        return
+      }
       const dx = screen.x - pan.last.x
       const dy = screen.y - pan.last.y
       pan.last = screen
@@ -121,8 +131,10 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
     if (activePointer !== null && event.pointerId !== activePointer) return
     const consumed = tools.pointerMove({ ...screen, modifiers: modifiersOf(event) })
     setCursor(idleCursor())
-    // 悬停也要重画（B4：吸附标记 / 虚拟节点标记）；工具返回 true = 画面变了
-    if (consumed || tools.status()?.gesture) requestRedraw()
+    // 悬停也要重画（B4：吸附标记 / 虚拟节点标记）；工具返回 true = 画面变了。
+    // `?debug=1` 时**每次移动都重画**：画布上的悬停地址（`dbg:hover`）要跟着光标走 ——
+    // 否则只有"吸附目标变化"那一刻才重画，悬停命中看起来像没生效（2026-12-05 补地块调试时抓到）。
+    if (consumed || tools.status()?.gesture || isDebug()) requestRedraw()
   }
 
   function endPan() {
@@ -157,11 +169,25 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
 
   function onPointerUp(event) {
     if (pan) {
-      endPan()
+      // B2：只有"平移那个键"抬起来才结束平移。以前任何键的 pointerup 都被这里吃掉，
+      // 一旦中键的 up 丢了，后面所有左键点击的 up 都会变成 endPan（选不中，也没有提示）。
+      if (event.button === 1 || event.button === 0) {
+        endPan()
+        return
+      }
       return
     }
     if (event.button === 2 && rightHeld) finishRight(event)
     if (event.button === 0 && event.pointerId === activePointer) finishLeft(event)
+  }
+
+  /** B2 兜底：中键在画布/窗口外松开时，canvas 上可能收不到 pointerup —— 在 window 上再收一次 */
+  function onWindowPointerUp(event) {
+    if (!pan) return
+    if (pan.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== pan.pointerId) return
+    endPan()
+    setCursor(idleCursor())
+    requestRedraw()
   }
 
   function onPointerCancel() {
@@ -233,6 +259,8 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onBlur)
+  // B2：捕获阶段兜底（画布外/窗口边松开中键）
+  window.addEventListener('pointerup', onWindowPointerUp, true)
 
   function destroy() {
     canvas.removeEventListener('mousedown', onMouseDown)
@@ -245,6 +273,7 @@ export function attachInputs({ canvas, getView, setView, tools, requestRedraw })
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('keyup', onKeyUp)
     window.removeEventListener('blur', onBlur)
+    window.removeEventListener('pointerup', onWindowPointerUp, true)
   }
 
   return { destroy, isSpaceHeld: () => spaceHeld, isPanning: () => pan !== null, isRightHeld: () => rightHeld }

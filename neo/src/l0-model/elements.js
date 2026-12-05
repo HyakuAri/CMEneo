@@ -11,10 +11,8 @@
 import { roundCoord } from '../l0-geom/vector.js'
 import {
   STRIDE,
-  allNodeZZero,
   bool,
   cleanStyleRanges,
-  darken,
   isHexColor,
   isObj,
   migratePoints,
@@ -30,11 +28,9 @@ import {
 
 import {
   DEFAULT_ROAD_CATEGORY,
-  LAND_USE_PRESETS,
   RAIL_PRESETS,
   REGION_BASE_TYPES,
   REGION_TYPES,
-  regionSpec as catalogRegionSpec,
   roadCategory,
 } from './catalog.js'
 
@@ -44,12 +40,6 @@ const ROAD_DEFAULTS = roadCategory(DEFAULT_ROAD_CATEGORY)
 /** 区域基础类型（第 2.4 节 C4：类型级共享 Z，无逐块 Z） */
 export { REGION_TYPES }
 
-/** 基础类型规格（catalog 是唯一权威） */
-const REGION_TYPE_SPEC = REGION_BASE_TYPES
-
-/** 特殊用地预设（catalog 是唯一权威） */
-const LAND_USE_SPEC = LAND_USE_PRESETS
-
 /** 铁路样式（catalog 是唯一权威） */
 const RAIL_SPEC = RAIL_PRESETS
 
@@ -58,7 +48,7 @@ const POI_DEFAULT_COLOR = '#8A94A6'
 
 /* ── 道路（第 4.1 / 4.9 节）───────────────────────────────── */
 
-export function migrateRoad(road, isLegacy, stats) {
+export function migrateRoad(road, stats) {
   const style = isObj(road.style) ? { ...road.style } : {}
 
   // ① 样式：旧平铺字段 -> style{}
@@ -123,14 +113,7 @@ export function migrateRoad(road, isLegacy, stats) {
         }))
     : []
 
-  // ⑥ v1 兜底：旧"道路级 Z 编辑"只写 road.z、节点 z 仍是 0 —— 同步一次，
-  //    让旧存档的整条抬升（含负 Z）立即生效（C2：段级 Z = 起点节点 z）
-  if (isLegacy && road.z !== 0 && allNodeZZero(road.points)) {
-    syncNodeZ(road.points, road.z)
-    stats.count('legacyNodeZSynced')
-  }
-
-  // ⑦ 车道（决策 D12）
+  // ⑥ 车道（决策 D12）
   //    v3 的 `profile` 直接丢弃：它存的是**物理米**，而 D4 起 `style.width` 是**参考 px**，
   //    两套语义不可换算（3.5 m 车道在 20% 缩放下只有 0.7 px，硬转会成发丝）。不静默丢，记数。
   if (isObj(road.profile)) stats.count('profileDropped')
@@ -145,7 +128,7 @@ export function migrateRoad(road, isLegacy, stats) {
   if (road.lanes.separator > 0) stats.count('separatorRoads')
   road.attach = normalizeAttach(road.attach)
 
-  // ⑧ 现状字段
+  // ⑦ 现状字段
   road.oneway = ['no', 'yes', '-1'].includes(road.oneway) ? road.oneway : 'no'
   road.drivingSide = road.drivingSide === 'left' ? 'left' : 'right'
   road.properties = isObj(road.properties) ? road.properties : {}
@@ -155,10 +138,19 @@ export function migrateRoad(road, isLegacy, stats) {
   road.nameCustom = typeof road.nameCustom === 'boolean' ? road.nameCustom : !!road.name
 }
 
-/* ── 区域（第 4.1 节 / 第 6.4 节洞是一等环）─────────────── */
+/* ── 区域（E-5 定稿：`type` 唯一权威，z / 同层次序由它推）──────────
+ *
+ * 数据格式（v7）：`{id, type, points, pieces, holes, fill, opacity, visible, locked, name}`。
+ * - **删掉** `preset` / `z` / `typeIndex` / `closed` / `stroke`：地块只认三个基础类型，
+ *   没有"特殊用地预设"（那留给 POI 批次，见 `catalog.LAND_USE_PRESETS`）；
+ * - `z` 在这里**运行期补齐**（渲染排序要它），写盘时由序列化层剔除 —— 目前工程还没有写盘代码；
+ * - 节点 z 仍按类型级共享 Z（第 2.4 节 C4）同步，与道路的 stride-7 编码完全一致。
+ */
 
-/** 用地预设解析：catalog 的 `regionSpec` 是唯一权威（特殊预设 → 基础类型 → land） */
-const regionSpec = catalogRegionSpec
+/** 基础类型规格：catalog 是唯一权威，未知类型一律回落到 land */
+function regionBaseSpec(type) {
+  return REGION_BASE_TYPES[String(type ?? '')] ?? REGION_BASE_TYPES.land
+}
 
 function normalizeHoleRings(hs) {
   if (!Array.isArray(hs)) return []
@@ -166,22 +158,24 @@ function normalizeHoleRings(hs) {
 }
 
 export function migrateRegion(region, stats) {
-  const spec = regionSpec(str(region.preset), str(region.type))
-  if (spec.id !== str(region.preset)) stats.count('regionPresetFixed')
+  const spec = regionBaseSpec(region.type)
+  if (spec.id !== str(region.type)) stats.count('regionTypeFixed')
 
-  region.type = spec.baseType
-  region.preset = spec.id
-  region.z = roundCoord(spec.z)
-  region.typeIndex = spec.typeIndex
+  region.type = spec.id
+  delete region.preset
+  delete region.closed
+  delete region.stroke
+  delete region.typeIndex
+  // z = 类型级共享 Z（-3 / -2 / -1）：不落盘，只在这里补齐
+  region.z = spec.z
+
   region.points = migratePoints(region.points, stats)
   if (nodeCount(region.points) < 3) stats.count('regionDegenerate')
   // 类型级共享 Z：节点 z 一律写类型 z（C4：无逐块 Z）
   syncNodeZ(region.points, region.z)
 
   region.fill = isHexColor(region.fill) ? region.fill : spec.fill
-  region.stroke = isHexColor(region.stroke) ? region.stroke : darken(region.fill)
   region.opacity = Math.min(1, Math.max(0, num(region.opacity, 1)))
-  region.closed = true
   region.visible = region.visible !== false
   region.locked = region.locked === true
   region.name = nameOf(region.name)

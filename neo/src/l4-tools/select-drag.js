@@ -74,10 +74,11 @@ export function buildDragPlan(project, selection, hit, modifiers = {}) {
     for (const entry of segments) {
       const rec = index.get(entry.id)
       if (!rec || rec.feature.locked === true) continue
-      const key = `${entry.id}:${entry.seg}`
+      // E-5：地块的"环上的边"要带上环 / 洞，命令层才知道去改哪条环
+      const key = `${entry.kind}:${entry.id}:${entry.ring ?? ''}:${entry.hole ?? ''}:${entry.seg}`
       if (seen.has(key)) continue
       seen.add(key)
-      items.push({ id: entry.id, segment: entry.seg })
+      items.push({ id: entry.id, segment: entry.seg, kind: entry.kind, ring: entry.ring, hole: entry.hole })
     }
     return items.length ? { kind: 'segment', items } : null
   }
@@ -117,7 +118,7 @@ export function buildDragPlan(project, selection, hit, modifiers = {}) {
     const key = nodeEntryKey(entry)
     if (seen.has(key)) return
     seen.add(key)
-    refs.push({ kind: entry.kind, id: entry.id, type: 'node', node: entry.node })
+    refs.push({ kind: entry.kind, id: entry.id, type: 'node', node: entry.node, ring: entry.ring, hole: entry.hole })
     if (!excludeRoads.includes(entry.id)) excludeRoads.push(entry.id)
   }
 

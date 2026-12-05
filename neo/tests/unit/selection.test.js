@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { createView } from '../../src/l0-geom/view.js'
 import { hitTest } from '../../src/l4-hit/index.js'
 import {
-  BOX_SELECT_LIMIT,
   applyOperation,
   emptySelection,
   escapeSelection,
@@ -191,26 +190,21 @@ describe('§13-9 框选四种运算', () => {
 })
 
 /* ============================================================
- * §13-10 上限 2000
+ * 框选没有上限（E-5 定稿；旧 §13-10 的 2000 条整批拒绝已删除）
  * ============================================================ */
 
-describe('§13-10 框选上限', () => {
+describe('框选不设上限', () => {
   function many(count) {
     return Array.from({ length: count }, (_, i) => featureEntry('poi', `poi_${i + 1}`))
   }
 
-  it(`= ${BOX_SELECT_LIMIT} 条可以进；多一条就整批拒绝`, () => {
+  it('2 万条照收，不做部分结果、不拒绝', () => {
     const base = selOf([A])
-    const atLimit = settleBox(null, base, many(BOX_SELECT_LIMIT), { ctrl: true }, { normalize: false })
-    expect(atLimit.rejected).toBe(false)
-    expect(atLimit.selection.entries).toHaveLength(BOX_SELECT_LIMIT)
-
-    const over = settleBox(null, base, many(BOX_SELECT_LIMIT + 1), { ctrl: true }, { normalize: false })
-    expect(over.rejected).toBe(true)
-    expect(over.reason).toBe('limit')
-    // 拒绝 = 不进部分结果
-    expect(over.selection).toEqual(base)
-    expect(ids(over.selection)).toEqual(['poi_2'])
+    const lots = settleBox(null, base, many(20000), { ctrl: true }, { normalize: false })
+    expect(lots.selection.entries).toHaveLength(20000)
+    expect(lots.count).toBe(20000)
+    expect(lots.rejected).toBeUndefined()
+    expect(lots.reason).toBeUndefined()
   })
 })
 
@@ -234,7 +228,7 @@ describe('§13-11 框选结果是 sub 级（点 / 段独立）', () => {
 function stairProject() {
   const n = (x, y) => [x, y, 0, x, y, x, y]
   return {
-    version: 4,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads: [

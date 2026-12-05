@@ -17,7 +17,7 @@ function n(x, y) {
 const VIEW = createView({ scale: 200, baseX: 0, baseY: 0, offsetX: 0, offsetY: 0, width: 900, height: 600 })
 
 const project = {
-  version: 4,
+  version: 7,
   roads: [
     {
       id: 'road_1',

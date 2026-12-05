@@ -44,32 +44,12 @@ export function createMenu({ mount }) {
     el = document.createElement('div')
     el.className = 'neo-menu'
     el.setAttribute('role', 'menu')
-    el.style.cssText = [
-      'position:fixed',
-      'z-index:20',
-      'min-width:150px',
-      'padding:4px',
-      'background:#fff',
-      'border:1px solid #d0d4d8',
-      'border-radius:6px',
-      'box-shadow:0 6px 20px rgba(0,0,0,.16)',
-      'font:13px/1.4 system-ui,sans-serif',
-    ].join(';')
     for (const item of items) {
       const button = document.createElement('button')
       button.type = 'button'
+      button.className = 'neo-menu__item'
       button.dataset.menuId = item.id
       button.textContent = item.label
-      button.style.cssText = [
-        'display:block',
-        'width:100%',
-        'padding:5px 8px',
-        'text-align:left',
-        'border:0',
-        'background:transparent',
-        'border-radius:4px',
-        'cursor:pointer',
-      ].join(';')
       button.addEventListener('click', () => {
         close()
         try {
@@ -77,12 +57,6 @@ export function createMenu({ mount }) {
         } catch (err) {
           console.error('[menu] 菜单项执行失败', item.id, err)
         }
-      })
-      button.addEventListener('pointerenter', () => {
-        button.style.background = 'rgba(47,128,237,.12)'
-      })
-      button.addEventListener('pointerleave', () => {
-        button.style.background = 'transparent'
       })
       el.appendChild(button)
     }

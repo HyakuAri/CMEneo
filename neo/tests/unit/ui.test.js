@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBus } from '../../src/l6-ui/bus.js'
 import { formatStatus } from '../../src/l6-ui/statusbar.js'
+import { nextStep } from '../../src/l6-ui/next-step.js'
 import { createToolManager } from '../../src/l4-tools/index.js'
 import { emptySelection, featureEntry, nodeEntry, segmentEntry } from '../../src/l4-hit/selection.js'
 
@@ -56,6 +57,32 @@ describe('formatStatus：状态栏一行字（纯函数）', () => {
     expect(formatStatus({ ...base, snap: false })).toContain('吸附 关')
     expect(formatStatus({ ...base, transaction: { active: true, label: 'drag' } })).toContain('拖动中')
     expect(formatStatus(base, { hint: '移动中' })).toContain('移动中')
+  })
+})
+
+describe('nextStep：操作联想（纯函数）', () => {
+  const base = { selection: emptySelection(), snap: true, transaction: null }
+  const feature = { level: 'feature', entries: [featureEntry('road', 'road_1')], active: null }
+
+  it('没有进展就不给联想', () => {
+    expect(nextStep(base, { toolId: 'select', gesture: null })).toBe('')
+    expect(nextStep(base, { toolId: 'pen', gesture: null })).toBe('')
+  })
+
+  it('钢笔有草稿才提示提交', () => {
+    expect(nextStep(base, { toolId: 'pen', gesture: 'draft', draft: { nodes: 2, closed: false } })).toContain('Enter 提交')
+    expect(nextStep(base, { toolId: 'pen', gesture: 'draft', draft: { nodes: 3, closed: true } })).toContain('Enter 提交')
+  })
+
+  it('选区进阶：要素级提示进入子级，子级提示移动与删除', () => {
+    expect(nextStep({ ...base, selection: feature }, { toolId: 'select' })).toContain('子级')
+    const sub = { level: 'sub', entries: [nodeEntry('road', 'road_1', 0), nodeEntry('road', 'road_1', 1)], active: null }
+    expect(nextStep({ ...base, selection: sub }, { toolId: 'select' })).toContain('Delete')
+  })
+
+  it('手势与事务优先：框选提示确认，事务提示回滚', () => {
+    expect(nextStep(base, { toolId: 'select', gesture: 'box' })).toContain('松开确认')
+    expect(nextStep({ ...base, transaction: { active: true, label: 'drag' } }, { toolId: 'select' })).toContain('Esc 回滚')
   })
 })
 

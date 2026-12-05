@@ -51,7 +51,7 @@ function road(id, list, over = {}) {
 
 function project(roads, junctions = []) {
   return {
-    version: 5,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads,
@@ -466,7 +466,7 @@ describe('§10.1 简化（D27：删光标指着的那个点，一次一个）', 
         { id: 'junct_mid', level: 0, members: [{ road: 'road_1', node: 2 }, { road: 'road_4', node: 0 }], inserted: [] },
       ]),
       pins: [{ road: 'road_1', node: 4, t: 0.5 }],
-      version: 6,
+      version: 7,
     }
     const out = simplifyRoad(p, 'road_1', 2) // 删 #2（junct_mid 指向它）
     expect(out.roads[0].points.length / 7).toBe(4)

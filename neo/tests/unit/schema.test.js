@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { PROJECT_VERSION, createEmptyProject, migrate, projectStats, validate } from '../../src/l0-model/schema.js'
 import { migratePoints, styleRangesFromNodeStyles } from '../../src/l0-model/normalize.js'
 
-/** 最小 v1 旧存档（其余字段由迁移补；不写 texts/styles 以验证缺省） */
-function legacyMap(over = {}) {
-  return { version: 1, roads: [], regions: [], rails: [], pois: [], ...over }
+/** 最小 v7 存档（其余字段由归一化补；不写 texts/styles 以验证缺省） */
+function rawMap(over = {}) {
+  return { version: 7, roads: [], regions: [], rails: [], pois: [], ...over }
 }
 
 const nodeCount = (points) => points.length / 7
 
 describe('createEmptyProject / validate', () => {
-  it('新存档是当前版本（v4）且带齐全部数组', () => {
+  it('新存档是当前版本（v7）且带齐全部数组', () => {
     const p = createEmptyProject({ name: '测试' })
     expect(p.version).toBe(PROJECT_VERSION)
     expect(p.meta).toEqual({ name: '测试', created: 0, modified: 0 })
@@ -26,19 +26,25 @@ describe('createEmptyProject / validate', () => {
     expect(validate(null)).toBe(false)
     expect(validate({})).toBe(false)
     expect(validate({ version: 0, roads: [], regions: [], rails: [], pois: [] })).toBe(false)
-    expect(validate({ version: 3, regions: [], rails: [], pois: [] })).toBe(false) // 缺 roads
-    expect(validate({ version: 3, roads: [], regions: [], rails: [], pois: [] })).toBe(true)
+    expect(validate({ version: 7, regions: [], rails: [], pois: [] })).toBe(false) // 缺 roads
+    expect(validate({ version: 7, roads: [], regions: [], rails: [], pois: [] })).toBe(true)
   })
 
   it('版本高于本程序 / 结构无效时明确抛错（不静默）', () => {
     expect(() => migrate({ version: PROJECT_VERSION + 1, roads: [], regions: [], rails: [], pois: [] })).toThrow(/高于本程序/)
-    expect(() => migrate({ version: 3 })).toThrow(/结构无效/)
+    expect(() => migrate({ version: 7 })).toThrow(/结构无效/)
+  })
+
+  it('v7 起旧存档不再兼容：v≤6 明确报错（E-5 定稿）', () => {
+    for (const version of [1, 3, 5, 6]) {
+      expect(() => migrate({ version, roads: [], regions: [], rails: [], pois: [] })).toThrow(/不再支持/)
+    }
   })
 })
 
-describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
+describe('缺省字段归一化（第 4.9.1 节字段映射）', () => {
   it('preset -> category、平铺样式 -> style{}、补 lanes/spans（D12）', () => {
-    const map = legacyMap({
+    const map = rawMap({
       roads: [
         {
           id: 'road_1',
@@ -73,9 +79,9 @@ describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
     // stride 3 -> 7，手柄 = 自身坐标（直线）
     expect(nodeCount(road.points)).toBe(2)
     expect(road.points.slice(3, 7)).toEqual([0, 0, 0, 0])
-    // v1 的道路级 z 同步到节点 z（第 2.4 节 C2：段级 Z = 起点节点 z）
-    expect(road.points[2]).toBe(0.5)
-    expect(road.points[9]).toBe(0.5)
+    // v7 起没有"道路级 z 同步到节点"这一步（v≤6 的迁移分支已删），road.z 原样留着
+    expect(road.z).toBe(0.5)
+    expect(road.points[2]).toBe(0)
   })
 
   it('stride 5（单出向手柄）-> 入向 = 自身、出向 = 旧手柄', () => {
@@ -98,8 +104,8 @@ describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
     expect(ranges).toEqual([{ from: 2, to: 2, style: { width: 5 } }])
   })
 
-  it('v1 的 nodeStyles 字段被搬走并删除', () => {
-    const map = legacyMap({
+  it('nodeStyles 字段被搬走并删除', () => {
+    const map = rawMap({
       roads: [
         {
           id: 'road_1',
@@ -117,7 +123,7 @@ describe('v1 旧存档迁移（第 4.9.1 节字段映射）', () => {
 
 describe('id 归一化（第 10 章坑 15：计数器不许清零）', () => {
   it('重复 id 续号、缺 id 补号，都不碰已有的号', () => {
-    const map = legacyMap({
+    const map = rawMap({
       roads: [
         { id: 'road_1', points: [0, 0, 0, 0, 0] },
         { id: 'road_1', points: [1, 0, 0, 1, 0] },
@@ -129,7 +135,7 @@ describe('id 归一化（第 10 章坑 15：计数器不许清零）', () => {
   })
 
   it('跨要素类型的 id 也不许撞', () => {
-    const map = legacyMap({
+    const map = rawMap({
       roads: [{ id: 'shared', points: [0, 0, 0, 0, 0] }],
       pois: [{ id: 'shared', x: 1, y: 1 }],
     })
@@ -138,38 +144,50 @@ describe('id 归一化（第 10 章坑 15：计数器不许清零）', () => {
   })
 })
 
-describe('区域（类型级 Z / 洞与块对齐）', () => {
-  it('未知类型回退陆地；节点 z 写成类型 z', () => {
-    const map = legacyMap({
+describe('区域（v7：type 唯一权威 / 类型级 Z / 洞与块对齐）', () => {
+  it('未知类型回退陆地；z 由 type 推；节点 z 写成类型 z；不写 stroke/closed/preset', () => {
+    const map = rawMap({
       regions: [{ id: 'region_1', type: 'bogus', points: [0, 0, 0, 10, 0, 0, 10, 10, 0] }],
     })
     const r = migrate(map).regions[0]
     expect(r.type).toBe('land')
     expect(r.z).toBe(-3)
-    expect(r.closed).toBe(true)
+    // E-5 定稿：这三项已从地块数据格式删除
+    expect(r.stroke).toBeUndefined()
+    expect(r.closed).toBeUndefined()
+    expect(r.preset).toBeUndefined()
     expect(r.fill).toBe('#F1F3F9')
-    expect(r.stroke).toBe('#CDCFD4') // fill 压暗 15%
     for (let k = 2; k < r.points.length; k += 7) expect(r.points[k]).toBe(-3)
   })
 
-  it('水域 z = -1；特殊用地（hospital）保留预设 z 与 typeIndex', () => {
-    const map = legacyMap({
+  it('水域 z = -1；`preset` 不再参与（特殊用地归 POI 批次）', () => {
+    const map = rawMap({
       regions: [
         { id: 'region_1', type: 'water', points: [0, 0, 0, 1, 0, 0, 1, 1, 0] },
+        // 旧存档里的特殊预设现在只按 type 归一：hospital 这个 preset 被忽略
         { id: 'region_2', type: 'land', preset: 'hospital', points: [0, 0, 0, 2, 0, 0, 2, 2, 0] },
       ],
     })
     const [water, hospital] = migrate(map).regions
     expect(water.z).toBe(-1)
     expect(hospital.type).toBe('land')
-    expect(hospital.preset).toBe('hospital')
-    expect(hospital.z).toBe(-2.8)
-    expect(hospital.typeIndex).toBe(5)
-    expect(hospital.fill).toBe('#FEEEEC')
+    expect(hospital.preset).toBeUndefined()
+    expect(hospital.z).toBe(-3)
+    expect(hospital.typeIndex).toBeUndefined()
+    expect(hospital.fill).toBe('#F1F3F9')
+  })
+
+  it('用户覆盖的 fill 保留（不落回类型缺省）', () => {
+    const map = rawMap({
+      regions: [{ id: 'region_1', type: 'green', fill: '#00FF00', points: [0, 0, 0, 1, 0, 0, 1, 1, 0] }],
+    })
+    const r = migrate(map).regions[0]
+    expect(r.type).toBe('green')
+    expect(r.fill).toBe('#00FF00')
   })
 
   it('洞与 [points, ...pieces] 对齐，且洞节点 z 同步', () => {
-    const map = legacyMap({
+    const map = rawMap({
       regions: [
         {
           id: 'region_1',
@@ -192,7 +210,7 @@ describe('区域（类型级 Z / 洞与块对齐）', () => {
 
 describe('铁路 / POI / 文字 / 底图', () => {
   it('铁路旧字段 -> style{}，未知预设回退 rail，节点 z 同步', () => {
-    const map = legacyMap({
+    const map = rawMap({
       rails: [
         { id: 'rail_1', preset: 'air', width: 3, fill: '#5B8DEF', dashed: true, z: 2, points: [0, 0, 0, 1, 0, 0] },
         { id: 'rail_2', preset: 'maglev', points: [0, 0, 0, 1, 0, 0] },
@@ -210,7 +228,7 @@ describe('铁路 / POI / 文字 / 底图', () => {
   })
 
   it('POI：内联 SVG 迁移成 poiIcons 引用；未知 custom 引用回退 default', () => {
-    const map = legacyMap({
+    const map = rawMap({
       pois: [
         { id: 'poi_1', x: 1, y: 2, icon: '<svg viewBox="0 0 1 1"></svg>', label: '车站' },
         { id: 'poi_2', x: 3, y: 4, icon: 'custom:picon_99' },
@@ -227,7 +245,7 @@ describe('铁路 / POI / 文字 / 底图', () => {
   })
 
   it('文字注记：空文本剔除，其余补默认值', () => {
-    const map = legacyMap({
+    const map = rawMap({
       texts: [
         { id: 'text_1', x: 1, y: 2, text: '   ' },
         { id: 'text_2', x: 3.0000004, y: 4, text: ' 城北 ' },
@@ -246,7 +264,7 @@ describe('铁路 / POI / 文字 / 底图', () => {
   })
 
   it('旧单图 basemap -> basemaps 数组，并补字段', () => {
-    const map = legacyMap({ basemap: { src: 'data:image/png;base64,AA', x: 1 } })
+    const map = rawMap({ basemap: { src: 'data:image/png;base64,AA', x: 1 } })
     const p = migrate(map)
     expect(p.basemap).toBeUndefined()
     expect(p.basemaps.length).toBe(1)
@@ -257,35 +275,35 @@ describe('铁路 / POI / 文字 / 底图', () => {
 
 describe('顶层字段与可复现性', () => {
   it('crs.scale 恒为 1（决策 D10 · B1：不让"每图一个比例尺"有两个真相）', () => {
-    const p = migrate(legacyMap({ crs: { type: 'local', scale: 2.5 } }))
+    const p = migrate(rawMap({ crs: { type: 'local', scale: 2.5 } }))
     expect(p.crs).toEqual({ type: 'local', scale: 1 })
-    expect(migrate(legacyMap({ crs: { scale: -1 } })).crs.scale).toBe(1)
-    expect(migrate(legacyMap()).crs).toEqual({ type: 'local', scale: 1 })
+    expect(migrate(rawMap({ crs: { scale: -1 } })).crs.scale).toBe(1)
+    expect(migrate(rawMap()).crs).toEqual({ type: 'local', scale: 1 })
   })
 
   it('缺 extent 时按内容包围盒推导', () => {
-    const map = legacyMap({ roads: [{ id: 'road_1', points: [0, 0, 0, 10, 0, 0] }] })
+    const map = rawMap({ roads: [{ id: 'road_1', points: [0, 0, 0, 10, 0, 0] }] })
     const p = migrate(map)
     expect(p.extent.width).toBe(10)
     expect(p.extent.height).toBe(0.000001) // 退化尺寸给 1mm，不允许 0
   })
 
   it('空地图给 15×15（第 1.1 节最小城市尺度）', () => {
-    expect(migrate(legacyMap()).extent).toEqual({ width: 15, height: 15 })
+    expect(migrate(rawMap()).extent).toEqual({ width: 15, height: 15 })
   })
 
   it('meta 缺省不造时间戳（保证迁移可复现）', () => {
-    const p = migrate(legacyMap())
+    const p = migrate(rawMap())
     expect(p.meta).toEqual({ name: '未命名地图', created: 0, modified: 0 })
   })
 
   it('就地迁移：返回同一个对象', () => {
-    const map = legacyMap()
+    const map = rawMap()
     expect(migrate(map)).toBe(map)
   })
 
   it('幂等：连续迁移两次结果一致', () => {
-    const map = legacyMap({
+    const map = rawMap({
       roads: [{ id: 'road_1', preset: 'secondary', points: [0, 0, 0, 1, 0, 0], nodeStyles: [null, { fill: '#F00' }] }],
       regions: [{ id: 'region_1', type: 'green', points: [0, 0, 0, 1, 0, 0, 1, 1, 0] }],
       pois: [{ id: 'poi_1', x: 1, y: 1, icon: '<svg></svg>' }],
@@ -297,7 +315,7 @@ describe('顶层字段与可复现性', () => {
 
   it('projectStats 给出字段级计数', () => {
     const p = migrate(
-      legacyMap({
+      rawMap({
         roads: [
           { id: 'road_1', points: [0, 0, 0, 1, 0, 0], closed: true, name: 'A' },
           { id: 'road_2', points: [2, 2, 0] }, // 退化：1 个节点
@@ -321,9 +339,9 @@ describe('顶层字段与可复现性', () => {
   })
 })
 
-describe('v5 路口连接记录（D14 / D20）', () => {
+describe('路口连接记录（D14 / D20）', () => {
   const base = () => ({
-    version: 5,
+    version: 7,
     roads: [
       { id: 'road_1', points: [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0], closed: false },
       { id: 'road_2', points: [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1], closed: false },
@@ -338,7 +356,7 @@ describe('v5 路口连接记录（D14 / D20）', () => {
     ],
   })
 
-  it('缺 junctions 的 v4 存档补空数组；成员 <2 的记录被剔除；t 钳到 [0,1]', () => {
+  it('缺 junctions 的存档补空数组；成员 <2 的记录被剔除；t 钳到 [0,1]', () => {
     const raw = base()
     delete raw.junctions
     const migrated = migrate(raw)

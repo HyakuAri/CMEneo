@@ -16,6 +16,10 @@
  * | v4 | neo 车道版：`lanes{count,divided,separator}` + `attach`（决策 D12）    |
  * | v5 | neo 路口版：v4 + `junctions[]` 连接 provenance（决策 D14 / D20）      |
  * | v6 | neo 插入点版：v5 + `pins[]` 实体化插入点 provenance（决策 D22）      |
+ * | v7 | neo 地块版：v6 + 地块只认 `type`（删 `preset/z/typeIndex/closed/stroke`）|
+ *
+ * **v7 起旧存档不再兼容**（E-5 定稿）：`migrate()` 只接受 v7，v≤6 直接报错。
+ * 理由：地块 JSON 换了形状，而工程还没有真正的写盘/导入界面 —— 现在断代最便宜。
  *
  * ── 迁移原则 ────────────────────────────────────────────────────
  * 1. **不丢数据**：认不出的字段原样留着，只补不删。唯一例外是无法渲染且无语义的空文字注记
@@ -26,8 +30,6 @@
  *    （第 11.2 节：10 万节点载入 ≤2 s）。传入的必须是刚 `JSON.parse` 的临时对象。
  * 4. **不自动升级道路**：`lanes` 缺省恒为「一条车道、不分离、无隔离带」，
  *    只有用户主动改样式才变多车道（第 4.9.3 节：自动升级会改变已有地图外观）。
- *
- * 旧存档迁移后的行为：每条路都是 1 条车道、总宽 = `style.width`，像素级一致（第 4.9.2 节 / D12 · 12.7）。
  */
 
 import { createStats, log } from '../debug.js'
@@ -57,14 +59,16 @@ import {
 
 export { REGION_TYPES }
 
-/** 当前存档版本（v6 = 实体化插入点版，D22；v5 = 路口版，D14 / D20） */
-export const PROJECT_VERSION = 6
+/**
+ * 当前存档版本（v7 = 地块版，E-5 定稿；v6 = 实体化插入点版，D22；v5 = 路口版，D14 / D20）
+ */
+export const PROJECT_VERSION = 7
 
 /** 顶层数组以外的必补字段（顺序即迁移顺序） */
 const ID_ARRAYS = ['roads', 'regions', 'rails', 'pois', 'texts', 'styles', 'basemaps', 'junctions']
 
 /**
- * 新建空存档（v3）。`created/modified` 由调用方（store）写入。
+ * 新建空存档（v7）。`created/modified` 由调用方（store）写入。
  * @param {{name?: string}} [meta]
  * @returns {import('../l2-scene/types.js').Project}
  */
@@ -105,10 +109,10 @@ export function validate(raw) {
 }
 
 /**
- * 把任意受支持版本的存档归一化成 v3（**就地**修改并返回同一对象，见文件头第 3 条）。
+ * 把 v7 存档归一化成当前形状（**就地**修改并返回同一对象，见文件头第 3 条）。
  * @param {any} raw
  * @returns {import('../l2-scene/types.js').Project}
- * @throws {Error} 结构无效 / 版本高于本程序
+ * @throws {Error} 结构无效 / 版本不是 v7（v≤6 已不再兼容）/ 版本高于本程序
  */
 export function migrate(raw) {
   if (!validate(raw)) {
@@ -118,9 +122,14 @@ export function migrate(raw) {
   if (fromVersion > PROJECT_VERSION) {
     throw new Error(`[schema] 存档版本 ${fromVersion} 高于本程序支持的 ${PROJECT_VERSION}，请升级程序`)
   }
+  if (fromVersion < PROJECT_VERSION) {
+    // E-5 定稿：地块 JSON 换形状（只认 type），v≤6 的迁移分支与"特殊预设地块归一"一并删除。
+    throw new Error(
+      `[schema] 存档版本 ${fromVersion} 已不再支持：v7 起地块只认 type，旧存档需要重新导入`,
+    )
+  }
 
   const project = raw
-  const isLegacy = fromVersion < 2
   const stats = createStats('schema.migrate')
   const seenIds = new Set()
   const poiIconIds = new Set()
@@ -148,7 +157,7 @@ export function migrate(raw) {
   project.meta = normalizeMeta(project.meta)
 
   // ③ 要素字段（PoiIcon 先定 id：POI 的 custom:<id> 引用要查得到）
-  for (const road of project.roads) migrateRoad(road, isLegacy, stats)
+  for (const road of project.roads) migrateRoad(road, stats)
   for (const region of project.regions) migrateRegion(region, stats)
   for (const rail of project.rails) migrateRail(rail, stats)
   migratePoiIcons(project, stats, poiIconIds)

@@ -45,7 +45,7 @@ function road(id, list, over = {}) {
 
 function makeProject(roads = [road('road_1', [n(0, 0), n(2, 0)])]) {
   return {
-    version: 5,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: 10, height: 10 },
     roads,
@@ -204,7 +204,7 @@ describe('§10.8 续绘 / §10.9 合并 / §10.10 闭合', () => {
     const main = road('road_1', [n(0.2, 0.625), n(1, 0.625), n(2, 0.625), n(3, 0.625)])
     const spur = road('road_2', [n(2, 0.625), n(2, 2)])
     const { store, tool } = setup([main, spur], {
-      version: 6,
+      version: 7,
       pins: [{ road: main.id, node: 1, t: 0.4 }],
       junctions: [{ id: 'junction_1', level: 0,
         members: [{ road: main.id, node: 2 }, { road: spur.id, node: 0 }], inserted: [] }],
@@ -315,6 +315,15 @@ describe('§9 圆模式', () => {
  * ============================================================ */
 
 describe('C1 点击 = 角点；点击拖动 = 对称手柄', () => {
+  it('拖动中预览带这个点的手柄装饰（内核 previewNode 必须收到 pending）', () => {
+    const { tool } = setup([])
+    tool.pointerDown({ x: 200, y: 200, modifiers: {} })
+    tool.pointerMove({ x: 260, y: 200, modifiers: {} }) // 拖 60px → 两侧手柄
+    const keys = tool.overlay().map((item) => String(item.key))
+    expect(keys.filter((key) => key.startsWith('deco:handle:draft:')).length).toBe(2)
+    expect(keys.filter((key) => key.startsWith('deco:handle-dot:draft:')).length).toBe(2)
+  })
+
   it('拖动 40px → in/out 非自身且等长反向（长度 = 拖动距离）', () => {
     const { store, tool } = setup([])
     tool.pointerDown({ x: 100, y: 100, modifiers: {} })

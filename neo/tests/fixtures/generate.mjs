@@ -117,7 +117,7 @@ export function buildDenseProject(spec = {}) {
   }
 
   return {
-    version: 6,
+    version: 7,
     crs: { type: 'local', scale: 1 },
     extent: { width: extent, height: extent },
     roads: out,
